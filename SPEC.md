@@ -85,8 +85,8 @@ questions + gold answers -> runner -> saved answers -> scorer -> report
 | Ports | Set in `config.yaml`. Default: Postgres 5434, Neo4j 7474 and 7687. Never 5432 or 5433 | Another project on this machine uses 5432 and 5433 |
 | Graph | Neo4j Community in Docker, exact version pinned at setup | The earlier test could not include Neo4j; this closes that gap |
 | Embeddings | `all-MiniLM-L6-v2`, included in the dataset repo | Runs locally, no API cost |
-| LLM for all arms | Claude Haiku 5.5 (`claude-haiku-5-5`), set in `config.yaml`. Same effort setting for every arm; temperature 0 only if the model accepts it | The engine must be the only variable |
-| LLM judge | Claude Sonnet 5.6 (`claude-sonnet-5-6`), set in `config.yaml` | A stronger model than the one it judges |
+| LLM for all arms | Claude Haiku 5.5 (`claude-haiku-5-5`), set as `arm_model` in `config.yaml`. Normal API calls, never batch, because we measure latency. Same effort setting for every arm; temperature 0 only if the model accepts it | The engine must be the only variable |
+| LLM judge | Claude Sonnet 5.6 (`claude-sonnet-5-6`), set separately as `judge_model` in `config.yaml`. Always through the Message Batches API | A stronger model than the one it judges; batch calls cost 50% less |
 | API key | Read `BENCH_ANTHROPIC_API_KEY` from `.env` (gitignored) and pass it to the client explicitly. If it is missing, stop with an error | Never read, set or fall back to `ANTHROPIC_API_KEY`: that would change how Claude Code is billed |
 
 ### Fairness rules (most important part of this spec)
@@ -141,14 +141,18 @@ Use these three as unit tests for the gold-answer code. Do not use them as test 
 
 | Measure | How |
 |---|---|
-| Correct | Exact match for IDs, numbers and sets; path check for paths; LLM judge only for types 4 and 5 |
+| Correct | Exact match for IDs, numbers and sets; path check for paths; LLM judge only for types 4 and 5; code scores all other types |
 | Wrong but confident | Gave a wrong answer instead of abstaining. Reported separately because it harms users most |
 | Abstained | Said "not in the data" when an answer exists |
 | Time | Total time, and database time alone |
 | Cost | Input and output tokens per question |
 | Build effort | Load time and storage per arm |
 
-**LLM judge check:** a human scores 30 judged answers. If the human and the judge agree on fewer than 27, fix the judge before publishing.
+**LLM judge**
+
+- Send it only the question, the gold answer, the arm's answer and the text of the cited evidence (`evidence_ids`). Never send full documents.
+- During tuning, use it once per final development score, not on every round. In the other rounds, code scores types 1, 2, 3 and 6, and types 4 and 5 have no score.
+- **Judge check, before the test run:** the owner scores 30 answers from the final development score by hand. If the judge agrees on fewer than 27, stop, show the owner the disagreements and suggest a fix to the judge prompt.
 
 **Statistics**
 
@@ -189,9 +193,9 @@ Each milestone works end to end before the next one starts.
 | # | Build | What the user sees | Done when |
 |---|---|---|---|
 | 1 | Setup and load | `make up && make load` fills both databases | Counts match section 3 in both databases |
-| 2 | Thin slice: 1 lookup question through 3 arms | Three answers side by side in the terminal | Correct, time and tokens are saved for each arm |
+| 2 | Thin slice: 1 lookup question through 3 arms, with fake LLM responses | Three answers side by side in the terminal | Real database queries run; correct, time and (fake) tokens are saved for each arm; spend tracking and hard stop are tested |
 | 3 | Question set and gold answers | A reviewable `questions.csv` | Worked examples pass; type 6 answers checked absent; owner approves types 4 and 5 |
-| 4 | All four arms, including the router, tuned on development questions | Development score per arm | Router choice is logged for each question; prompts frozen and commit recorded |
+| 4 | All four arms, including the router, tuned on development questions | Development score per arm | Router choice is logged for each question; judge check passed; prompts frozen and commit recorded |
 | 5 | Test run and scoring | `make score` prints the results table | Re-scoring gives identical numbers with no LLM calls |
 | 6 | Speed track with Neo4j | Chart: where graph becomes faster than SQL | All engines return the same answers |
 | 7 | Report and README | Decision table, limits, one-command re-run | A fresh clone reproduces the tables |
@@ -201,6 +205,8 @@ Each milestone works end to end before the next one starts.
 - After milestone 3 (approve questions).
 - Before the prompt freeze in milestone 4, if development scores are poor (decide whether to move to Sonnet).
 - Before the first paid LLM call in any milestone, and again before milestone 5 (approve cost). Show the estimated cost each time.
+- After the first 10 paid arm calls, and after a first batch of 10 judge calls. Show the real cost per call and an updated total estimate, and wait for a yes each time.
+- If the judge check fails (section 6).
 
 **Before the first paid LLM call:** build the spend tracking and the hard stop described in section 9.
 
@@ -209,19 +215,22 @@ Each milestone works end to end before the next one starts.
 - The test run is 140 questions × 4 arms × 3 runs = 1,680 attempts.
 - Planning estimate, to be replaced with measured numbers in milestone 4:
 
-| Part | Calls | Tokens | Cost |
-|---|---|---|---|
-| Test run, Haiku 5.5 | 1,680 attempts | 7.3M | $1.02 |
-| Tuning, Haiku 5.5: 10 passes × 24 questions × 4 arms | 960 attempts | 4.2M | $0.59 |
-| Judge, Sonnet 5.6: types 4 and 5, 480 test + 320 tuning answers | 800 calls | 2.0M | $7.20 |
-| **Total** | | **13.5M** | **about $9** |
+| Part | Calls | Input tokens | Output tokens | Cost |
+|---|---|---|---|---|
+| Test run, Haiku 5.5 | 1,680 attempts | 6.58M | 0.73M | $1.02 |
+| Tuning, Haiku 5.5: 10 passes × 24 questions × 4 arms | 960 attempts | 3.76M | 0.42M | $0.59 |
+| Judge, Sonnet 5.6 batch: 480 test answers | 480 calls | 0.96M | 0.24M | $2.16 |
+| Judge, Sonnet 5.6 batch: final development score (32 answers), with one repeat allowed for | 64 calls | 0.13M | 0.03M | $0.29 |
+| **Total** | | **11.42M** | **1.42M** | **about $4.10** |
 
-- Prices per million tokens, checked on 2026-12-28: Haiku 5.5 $0.10 input and $0.50 output (prompts up to 100,000 tokens; longer prompts cost 5 times as much), Sonnet 5.6 $2 input and $10 output.
-- Assumptions: 4,350 tokens per attempt, from a similar published study, with 90% input; 2,000 input and 500 output tokens per judge call; 10 tuning passes. Thinking tokens are billed as output and could raise the total.
-- With Sonnet 5.6 for all arms, the same plan costs about $39, which is over the limit. Moving to Sonnet needs a higher limit or a smaller plan, approved by the owner.
+- Prices per million tokens, checked on 2026-12-28: Haiku 5.5 $0.10 input and $0.50 output (prompts up to 100,000 tokens; longer prompts cost 5 times as much); Sonnet 5.6 batch $1 input and $5 output (normal price $2 and $10).
+- Assumptions: 3,915 input and 435 output tokens per attempt (4,350 in total, from a similar published study; the 90/10 split is a guess); 2,000 input and 500 output tokens per judge call; 10 tuning passes.
+- Main risk: thinking tokens are billed as output. If every output were 4 times as long, the total would be about $9.90, just under the limit.
+- With Sonnet 5.6 for all arms, the same plan costs about $35, which is over the limit. Moving to Sonnet needs a higher limit or a smaller plan, approved by the owner.
+- Test the code with fake LLM responses. Make paid calls only for tuning, the test run and the judge.
 - `make estimate` prints the expected cost at the current model price. Show it to the owner at each cost approval in section 8.
-- `max_spend_usd` in `config.yaml` is a total for the whole project, not per run. Default: 25. It covers every paid LLM call in every milestone, including tuning, the LLM judge and the router.
-- Record the cost of every paid call in one saved running total that survives restarts. All paid calls stop when the total reaches the limit.
+- `max_spend_usd` in `config.yaml` is a total for the whole project, not per run. Default: 10. It covers tuning, the test run and the judge together, for all arms including the router.
+- Record the cost of every paid call in one saved running total that survives restarts. All paid calls stop when the total reaches the limit. A batch cannot be stopped at an exact cost, so before sending one, check that its highest possible cost fits in what is left.
 - Build this tracking and the hard stop before the first paid LLM call.
 - Save every answer. A restart must not pay for the same attempt twice.
 
