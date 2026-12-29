@@ -19,7 +19,8 @@ class Result:
     text: str
     cut: bool
     length: int  # in characters, before any cut
-    writing_ms: float = 0  # spent on writing out and measuring rows, not on the database
+    length_at_least: bool = False  # measuring stopped early, so the real length may be longer
+    measuring_ms: float = 0  # spent after the cut, only to measure the length
 
 
 @dataclass(frozen=True)
@@ -43,8 +44,10 @@ class ToolCall:
     result: str
     result_cut: bool
     original_length: int  # of the result, in characters, before any cut
+    original_length_at_least: bool  # the real length may be longer
     failed: bool
-    ms: float  # the query and reading all its rows, also those that were cut
+    ms: float  # the query and reading its rows up to the cut
+    measuring_ms: float  # reading on after the cut; in neither `db_ms` nor `total_ms`
 
 
 @dataclass(frozen=True)
@@ -122,7 +125,7 @@ class Arm:
             abstained=given["abstained"],
             tokens=Tokens(input_tokens, output_tokens),
             db_ms=sum(call.ms for call in calls),
-            total_ms=(time.perf_counter() - start) * 1000,
+            total_ms=(time.perf_counter() - start) * 1000 - sum(c.measuring_ms for c in calls),
             model=reply.model,
             reply_cut_off=reply_cut_off,
             calls=calls,
@@ -168,36 +171,59 @@ class Arm:
             result, failed = self._tools[name].run(arguments), False
         except QueryFailed as error:
             result, failed = Result(str(error), cut=False, length=len(str(error))), True
-        ms = (time.perf_counter() - start) * 1000 - result.writing_ms
-        return ToolCall(name, arguments, result.text, result.cut, result.length, failed, ms)
+        return ToolCall(
+            name=name,
+            arguments=arguments,
+            result=result.text,
+            result_cut=result.cut,
+            original_length=result.length,
+            original_length_at_least=result.length_at_least,
+            failed=failed,
+            ms=(time.perf_counter() - start) * 1000 - result.measuring_ms,
+            measuring_ms=result.measuring_ms,
+        )
 
 
-def format_rows(columns: Sequence[str], rows: Iterable[Sequence[Any]], limit: int) -> Result:
+def format_rows(
+    columns: Sequence[str], rows: Iterable[Sequence[Any]], limit: int, measure_limit: int
+) -> Result:
     """One JSON list per line, below the column names, cut at the limit.
 
-    Reads every row even after the cut, one at a time, to measure the original length.
+    After the cut it reads on, only to measure the original length, up to `measure_limit`.
+    From then on nothing can make the query fail: `rows` may raise QueryFailed.
     """
     lines = [json.dumps(columns)]
     length = len(lines[0])
-    note = ""
-    writing = 0.0
-    for row in rows:
-        start = time.perf_counter()
+    remaining = iter(rows)
+    for row in remaining:
         line = json.dumps(row, default=str, ensure_ascii=False)
-        writing += time.perf_counter() - start
         length += len(line) + 1
-        if length <= limit:
-            lines.append(line)
-        elif not note and len(lines) == 1:
-            lines.append(line[: limit - len(lines[0])])
-            note = "(Cut here: this row was too long.)"
-        elif not note:
-            note = (
-                f"(Cut here: there are more rows, but a result can have only {limit:,} "
-                f"characters. Rows shown: {len(lines) - 1}.)"
-            )
-    lines.append(note or f"(Rows: {len(lines) - 1})")
-    return Result("\n".join(lines), cut=bool(note), length=length, writing_ms=writing * 1000)
+        if length > limit:
+            break
+        lines.append(line)
+    else:
+        lines.append(f"(Rows: {len(lines) - 1})")
+        return Result("\n".join(lines), cut=False, length=length)
+
+    if len(lines) == 1:
+        lines += [line[: limit - len(lines[0])], "(Cut here: this row was too long.)"]
+    else:
+        lines.append(
+            f"(Cut here: there are more rows, but a result can have only {limit:,} "
+            f"characters. Rows shown: {len(lines) - 1}.)"
+        )
+
+    start = time.perf_counter()
+    at_least = False
+    try:
+        while length < measure_limit and (more := next(remaining, None)) is not None:
+            length += len(json.dumps(more, default=str, ensure_ascii=False)) + 1
+    except QueryFailed:
+        at_least = True
+    if length >= measure_limit:
+        length, at_least = measure_limit, True
+    measuring_ms = (time.perf_counter() - start) * 1000
+    return Result("\n".join(lines), True, length, at_least, measuring_ms)
 
 
 def _well_formed(given: Any) -> bool:

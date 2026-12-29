@@ -64,7 +64,8 @@ def show(question: Question, attempt: Attempt) -> None:
         print(call.arguments.get("query", call.arguments))
         print(f"\n{call.result}")
         if call.result_cut:
-            print(f"(Original length: {call.original_length:,} characters)")
+            at_least = "at least " if call.original_length_at_least else ""
+            print(f"(Original length: {at_least}{call.original_length:,} characters)")
     nothing = "not in the data" if answer.abstained else "none given"
     print(f"\nAnswer:       {', '.join(answer.answer) or nothing}")
     print(f"Right answer: {', '.join(question.gold)}")

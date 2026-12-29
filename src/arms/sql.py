@@ -76,16 +76,20 @@ class _Database:
         if not isinstance(query, str):
             raise QueryFailed("The tool needs a `query` with the SQL text.")
         cursor = self._connection.cursor()
-        # stream() accepts only one statement, and never holds a very long result in memory.
+        # stream() accepts only one statement, and lets us stop reading a very long result.
         statement = query.encode(errors="replace")
-        rows = cast(Generator[tuple[Any, ...]], cursor.stream(statement, size=1000))
+        rows = cast(Generator[tuple[Any, ...]], cursor.stream(statement))
         try:
-            first = list(islice(rows, 1))  # the column names are known once a row arrives
+            readable = _with_query_errors(rows)
+            first = list(islice(readable, 1))  # the column names are known once a row arrives
             columns = [column.name for column in cursor.description or []]
-            limit = self._config.llm.max_result_characters
-            return format_rows(columns, chain(first, rows), limit)
-        except psycopg.Error as error:
-            raise QueryFailed(str(error)) from error
+            llm = self._config.llm
+            return format_rows(
+                columns,
+                chain(first, readable),
+                llm.max_result_characters,
+                llm.max_measured_characters,
+            )
         finally:
             rows.close()
             self._reset()
@@ -98,3 +102,10 @@ class _Database:
             # Fails if the database itself is gone, which is not the LLM's mistake.
             self._connection.close()
             self._connection = connect_arms(self._config.postgres)
+
+
+def _with_query_errors(rows: Iterator[tuple[Any, ...]]) -> Iterator[tuple[Any, ...]]:
+    try:
+        yield from rows
+    except psycopg.Error as error:
+        raise QueryFailed(str(error)) from error

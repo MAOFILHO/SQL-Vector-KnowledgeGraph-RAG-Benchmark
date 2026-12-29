@@ -8,7 +8,7 @@ from src.arms.arm import Answer, Tokens, ToolCall
 from src.attempts import Attempts, Question, run_attempts
 from src.score.correct import is_correct
 
-CALL = ToolCall("query", {"query": "a"}, "rows", True, 20_000, False, 1.5)
+CALL = ToolCall("query", {"query": "a"}, "rows", True, 20_000, False, False, 1.5, 0.0)
 QUESTIONS = [Question("q1", "One?", ["1"]), Question("q2", "Two?", ["2"])]
 
 
@@ -36,6 +36,15 @@ def test_every_attempt_is_saved_with_its_score(tmp_path: Path) -> None:
         ("q2", "test", 2, False),
     ]
     assert Attempts(path).all() == done
+
+
+def test_all_arms_answer_a_question_before_the_next_one(tmp_path: Path) -> None:
+    first, second = CountingArm(), CountingArm()
+    first.name, second.name = "a", "b"
+    done = run_attempts(QUESTIONS, [first, second], 2, Attempts(tmp_path / "attempts.jsonl"))
+    assert [(a.run, a.question_id, a.arm) for a in done] == [
+        (run, question, arm) for run in (1, 2) for question in ("q1", "q2") for arm in ("a", "b")
+    ]
 
 
 def test_a_restart_asks_only_what_is_not_saved(tmp_path: Path) -> None:

@@ -27,4 +27,5 @@
 - 2026-12-29: Three changes asked for by the owner:
   - Effort is `medium` for all arms, the default of Haiku 5.5. At `low` it may skip searches or stop early.
   - `max_output_tokens` is 16,000, for thinking and the answer together. A reply that still hits it ends the attempt, which is saved with `reply_cut_off` and no answer. Nothing from the unfinished reply is used. Tickets 17 and 21 report these separately.
-  - Each saved call has `result_cut` and `original_length` (characters). To measure this, every row is read, also after the cut. So a query whose full result takes longer than 30 seconds now fails with a time-limit error. Writing out the rows is not counted as database time.
+  - Each saved call has `result_cut` and `original_length` (characters). How it is measured changed; see the next comment.
+- 2026-12-29: Last change asked for by the owner. Measuring the original length never makes a query fail. It stops at 1,000,000 characters or at the time limit, and the call is then saved with `original_length_at_least`. Its time is saved as `measuring_ms` and left out of `ms`, `db_ms` and `total_ms`. The rule is in `format_rows` in `src/arms/arm.py`. Every arm must use it, and must pass rows one at a time that raise `QueryFailed` on a database error.

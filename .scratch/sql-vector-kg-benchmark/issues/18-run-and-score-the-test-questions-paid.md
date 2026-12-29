@@ -7,6 +7,8 @@
 **Status:** ready-for-human
 
 - [ ] **Stop:** show the updated cost estimate and wait for the owner's yes before the first paid call
+- [ ] **Stop:** before the run starts, compare the estimated cost with the money left. If it does not fit, stop and ask the owner
+- [ ] All four arms run on one question and repeat before the next one starts, so that if spending stops the run, every arm has answered the same questions
 - [ ] The run refuses to start if the prompts differ from the recorded freeze commit
 - [ ] The speed track and the test run (ticket 18) never run at the same time. Check that no speed run is active before starting
 - [ ] All 1,680 attempts are saved. Arm calls are normal API calls, not batches

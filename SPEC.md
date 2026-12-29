@@ -98,10 +98,10 @@ questions + gold answers -> runner -> saved answers -> scorer -> report
    - `vector`: text chunks, plus each structured row written as one plain sentence, then embedded.
    - `kg`: nodes and links, plus chunk text with a Neo4j full-text index. No vector index.
 2. **Same chunks.** All arms use identical chunk text and chunk IDs.
-3. **Same effort.** Each arm gets the same answer prompt, a schema description of similar length, at most 3 tool calls per question, and the same 12,000-character limit on each query result. A longer result is cut, and the LLM is told so. Every attempt records, for each call, whether the result was cut and its original length.
+3. **Same effort.** Each arm gets the same answer prompt, a schema description of similar length, at most 3 tool calls per question, and the same 12,000-character limit on each query result. A longer result is cut, and the LLM is told so. Every attempt records, for each call, whether the result was cut and its original length. Measuring that length stops at 1,000,000 characters, or at the 30-second limit, and the length is then recorded as "at least" that size. Measuring never makes a query fail, and its time is left out of the time measures. These rules are the same for every arm.
 4. **Same tuning.** Tune only on the 24 development questions. Until the freeze, tuning work must not open, print or search `questions/test.jsonl`, its gold answers, or the test rows of `questions.csv`. A test fails if the tuning command loads the test file. Freeze all prompts, including the router's, before the test questions run. Record the git commit of the freeze. If development scores are poor, ask the owner before the freeze about moving all arms to Claude Sonnet 5.6.
 5. **Same repair policy.** A failed query returns its error text to the LLM and uses one of the 3 calls.
-6. **Read-only access.** The Postgres user for the arms cannot write. Neo4j is set to read-only after loading with `server.databases.read_only`, and a test confirms that a write fails. Each query has a 30-second limit.
+6. **Read-only access.** The Postgres user for the arms cannot write. Neo4j is set to read-only after loading with `server.databases.read_only`, and a test confirms that a write fails. Each query has a 30-second limit. It applies to the query and the part of its result that the LLM gets.
 
 The `kg` arm may use query templates as tools (`find_company`, `shortest_path`, `within_hops`) as well as free Cypher. If it does, the `sql` arm gets the same operations as SQL functions. Reason: a student project (`CodeAlekh/vector-vs-graph-rag`) reports about 10% accuracy with LLM-written Cypher, so a free-Cypher test alone would measure the LLM, not the graph.
 
@@ -237,6 +237,8 @@ Each milestone works end to end before the next one starts, with one exception: 
 - `max_spend_usd` in `config.yaml` is a total for the whole project, not per run. Default: 10. It covers tuning, the test run and the judge together, for all arms including the router.
 - Record the cost of every paid call in one saved running total that survives restarts. All paid calls stop when the total reaches the limit. A batch cannot be stopped at an exact cost, so before sending one, check that its highest possible cost fits in what is left.
 - Build this tracking and the hard stop before the first paid LLM call.
+- Before a paid run starts, compare its estimated cost with the money left. If it does not fit, stop and ask the owner.
+- Run all four arms on one question and repeat before moving to the next, so that if spending stops the run, every arm has answered the same questions. Start such a group only if the highest possible cost of all its unsaved attempts fits in what is left.
 - Save every answer. A restart must not pay for the same attempt twice.
 
 ## 10. Repo layout
@@ -255,7 +257,7 @@ data/          downloaded, gitignored
 references/    cloned repos and earlier scripts, gitignored
 ```
 
-Every arm has one function: `answer(question) -> {answer, evidence_ids, abstained, tokens, db_ms, total_ms}`. The answer also holds `model`, `reply_cut_off` and `calls`: each tool call with its result, `result_cut`, `original_length` and time.
+Every arm has one function: `answer(question) -> {answer, evidence_ids, abstained, tokens, db_ms, total_ms}`. The answer also holds `model`, `reply_cut_off` and `calls`: each tool call with its result, `result_cut`, `original_length`, `original_length_at_least` and time.
 
 ## 11. How to use the reference repos
 

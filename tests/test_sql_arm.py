@@ -108,16 +108,30 @@ def test_a_long_result_is_cut_and_its_original_length_is_saved(loaded: Config) -
     assert "more rows" in many.result
     assert "Lockheed Martin" in wide.result and "row was too long" in wide.result
     assert [call.result_cut for call in (many, wide, short)] == [True, True, False]
-    assert many.original_length > 76_260 * 50
+    assert (many.original_length, many.original_length_at_least) == (1_000_000, True)
+    assert not wide.original_length_at_least
     # JSON adds the column name, quotes, and a backslash before some characters.
     characters = int(re.findall(r"\d+", short.result)[0])
     assert characters < wide.original_length < characters * 1.1
 
 
-def test_a_result_that_never_ends_stops_at_the_time_limit(loaded: Config) -> None:
+def test_a_result_of_billions_of_rows_is_cut_and_does_not_fail(loaded: Config) -> None:
+    calls = run(loaded, "SELECT * FROM insider_links a, insider_links b", "SELECT 7 AS n").calls
+    huge = calls[0]
+    assert not huge.failed and huge.result_cut and "more rows" in huge.result
+    assert loaded.llm.max_result_characters * 0.9 < len(huge.result)
+    assert (huge.original_length, huge.original_length_at_least) == (1_000_000, True)
+    assert huge.ms + huge.measuring_ms < 5_000
+    assert "7" in calls[1].result
+
+
+def test_the_time_limit_stops_measuring_without_failing_the_query(loaded: Config) -> None:
     quick = replace(loaded, postgres=replace(loaded.postgres, arms_timeout_seconds=1))
-    [call] = run(quick, "SELECT * FROM insider_links a, insider_links b").calls
-    assert call.failed and "statement timeout" in call.result and call.ms < 5_000
+    slow_rows = "SELECT repeat('x', 20000), pg_sleep(0.3) FROM generate_series(1, 100)"
+    calls = run(quick, slow_rows, "SELECT 7 AS n").calls
+    assert not calls[0].failed and calls[0].result_cut
+    assert calls[0].original_length >= 20_000 and calls[0].original_length_at_least
+    assert "7" in calls[1].result
 
 
 @pytest.mark.parametrize(

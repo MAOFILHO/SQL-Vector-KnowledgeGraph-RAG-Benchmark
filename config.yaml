@@ -23,6 +23,7 @@ llm: # the same for every arm
   max_output_tokens: 16000 # per reply, for thinking and the answer together
   max_tool_calls: 3 # per question. A failed query uses one too
   max_result_characters: 12000 # longer query results are cut. The LLM is told, and the attempt records it
+  max_measured_characters: 1000000 # where measuring the original length of a cut result stops
   answer_prompt: |
     You answer questions about one dataset of SEC filings. Use only what your
     tools return, never your own knowledge. You have at most 3 tool calls, and

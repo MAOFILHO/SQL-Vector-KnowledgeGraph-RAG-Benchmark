@@ -1,6 +1,7 @@
 """The rules that every arm shares, with a fake LLM and a fake database tool."""
 
 import time
+from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
 
@@ -145,25 +146,50 @@ def test_each_call_records_if_its_result_was_cut_and_the_original_length() -> No
 
 def test_the_original_length_counts_the_rows_that_were_cut() -> None:
     rows = [["aaaa"], ["bbbb"], ["cccc"]]  # 5, then 9 for each row
-    whole, cut = format_rows(["x"], rows, 32), format_rows(["x"], rows, 31)
-    assert (whole.cut, whole.length) == (False, 32)
-    assert (cut.cut, cut.length) == (True, 32)
+    whole, cut = format_rows(["x"], rows, 32, 100), format_rows(["x"], rows, 31, 100)
+    assert (whole.cut, whole.length, whole.length_at_least) == (False, 32, False)
+    assert (cut.cut, cut.length, cut.length_at_least) == (True, 32, False)
     assert "cccc" in whole.text and "bbbb" in cut.text and "cccc" not in cut.text
 
 
-def test_writing_out_the_rows_does_not_count_as_database_time() -> None:
-    class Slow:
-        def __str__(self) -> str:
-            time.sleep(0.05)
-            return "slow"
+def test_the_original_length_of_one_long_row_is_its_full_length() -> None:
+    result = format_rows(["x"], [["a" * 100]], 50, 1_000)
+    assert (result.cut, result.length, result.length_at_least) == (True, 5 + 1 + 104, False)
 
-    tool = Tool("query", "", {}, lambda arguments: format_rows(["x"], [[Slow()]] * 4, 1_000))
+
+def test_measuring_stops_at_its_own_limit() -> None:
+    def endless() -> Iterator[list[str]]:
+        while True:
+            yield ["aaaa"]
+
+    result = format_rows(["x"], endless(), 32, 1_000)
+    assert (result.cut, result.length, result.length_at_least) == (True, 1_000, True)
+
+
+def failing_after(count: int) -> Iterator[list[str]]:
+    yield from [["aaaa"]] * count
+    raise QueryFailed("time limit")
+
+
+def test_an_error_while_measuring_keeps_the_result() -> None:
+    result = format_rows(["x"], failing_after(4), 32, 1_000)
+    assert (result.cut, result.length, result.length_at_least) == (True, 41, True)
+    assert result.text.count("aaaa") == 3
+
+
+def test_an_error_before_the_cut_is_a_failed_query() -> None:
+    with pytest.raises(QueryFailed):
+        format_rows(["x"], failing_after(2), 32, 1_000)
+
+
+def test_time_spent_measuring_is_left_out_of_both_times() -> None:
+    def slow_after_the_cut() -> Iterator[list[str]]:
+        yield ["a" * 50]
+        time.sleep(0.3)
+        yield ["b"]
+
+    tool = Tool("query", "", {}, lambda _: format_rows(["x"], slow_after_the_cut(), 32, 1_000))
     llm = FakeLLM([query("a"), call_tool("answer", GOOD)])
     answer = Arm("test", "", [tool], llm, CONFIG).answer("Which one?")
-    assert answer.total_ms > 200
-    assert answer.db_ms < 50
-
-
-def test_the_original_length_of_one_long_row_is_its_full_length() -> None:
-    result = format_rows(["x"], [["a" * 100]], 50)
-    assert (result.cut, result.length) == (True, 5 + 1 + 104)
+    assert answer.calls[0].measuring_ms >= 300
+    assert answer.db_ms <= answer.total_ms < 200

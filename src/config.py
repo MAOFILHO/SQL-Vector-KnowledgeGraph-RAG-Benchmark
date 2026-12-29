@@ -78,6 +78,7 @@ class LLMConfig:
     max_output_tokens: int  # per reply, thinking included
     max_tool_calls: int  # per question
     max_result_characters: int  # per tool call
+    max_measured_characters: int  # per tool call
     answer_prompt: str
 
 
