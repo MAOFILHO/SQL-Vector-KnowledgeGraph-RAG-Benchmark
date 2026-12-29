@@ -17,6 +17,26 @@ neo4j:
   password: benchmark_admin
   arms_timeout_seconds: 30
 
+llm: # the same for every arm
+  arm_model: claude-haiku-5-5
+  effort: low
+  max_output_tokens: 4000 # per reply
+  max_tool_calls: 3 # per question. A failed query uses one too
+  max_result_characters: 12000 # longer query results are cut, and say so
+  answer_prompt: |
+    You answer questions about one dataset of SEC filings. Use only what your
+    tools return, never your own knowledge. You have at most 3 tool calls, and
+    a failed call counts, so put as much as you can in each one.
+
+    Give the final answer with the `answer` tool:
+    - answer: a list. For companies give the CIK, for insiders the owner CIK,
+      one per item. For a path, list every company and insider on it in order.
+      For a number, one item with digits only. For anything else, one item with
+      a short text.
+    - evidence_ids: the IDs of the rows or text chunks that support the answer.
+    - abstained: true, with an empty answer, if the dataset does not hold the
+      answer. Do not guess.
+
 dataset:
   url: https://github.com/fakabbir/SEC-EDGAR-filings-dataset
   commit: 4f25f3c8307d642a3801a7ce2b5a5a2f6fc8c772

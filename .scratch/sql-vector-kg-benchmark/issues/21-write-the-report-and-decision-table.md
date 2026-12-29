@@ -14,3 +14,4 @@
 - [ ] The speed numbers and both charts come from run 2 (more Postgres memory), in `results/speed/`. Run 1 (default Postgres memory), in `results/speed/run-1-default-postgres-memory/`, is mentioned only as a check: more memory did not make optimised Postgres faster. Start from `results/speed-summary.md`, which also has the settings table
 - [ ] Limits are stated: one LLM, 2022 data, the reused companies in text + links questions, and descriptive-only results
 - [ ] Results that go against the expected winners in SPEC section 5 are stated plainly
+- [ ] The report lists the unexplained Postgres result at 25 links and 3 hops (optimised style): 4.9 ms in run 1, 11.0 ms in run 2

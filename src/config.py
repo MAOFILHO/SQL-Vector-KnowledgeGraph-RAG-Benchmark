@@ -70,10 +70,23 @@ class DatasetConfig:
 
 
 @dataclass(frozen=True)
+class LLMConfig:
+    """The same for every arm, so that the engine is the only difference."""
+
+    arm_model: str
+    effort: str
+    max_output_tokens: int  # per reply
+    max_tool_calls: int  # per question
+    max_result_characters: int  # per tool call
+    answer_prompt: str
+
+
+@dataclass(frozen=True)
 class Config:
     postgres: PostgresConfig
     neo4j: Neo4jConfig
     dataset: DatasetConfig
+    llm: LLMConfig
 
 
 def load_config(path: Path = CONFIG_PATH) -> Config:
@@ -83,4 +96,5 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
         postgres=PostgresConfig(**raw["postgres"]),
         neo4j=Neo4jConfig(**raw["neo4j"]),
         dataset=DatasetConfig(**{**dataset, "path": ROOT / dataset["path"]}),
+        llm=LLMConfig(**raw["llm"]),
     )
