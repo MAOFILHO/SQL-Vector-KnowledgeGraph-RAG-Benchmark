@@ -6,7 +6,7 @@ from collections.abc import Sequence
 import numpy as np
 
 from src.config import ROOT, load_config
-from src.gold.closest import closest
+from src.gold.closest import closest, closest_to_topic
 from src.gold.written import Row
 from src.load.normalise import Chunk, Facts
 from src.load.vector import Embedder, Vectors
@@ -60,6 +60,25 @@ def test_a_verdict_is_removed_when_the_question_changes() -> None:
     assert "closest_verdict" not in closest(changed, CHUNKS, embed)[0]
 
 
+def test_only_the_noes_of_a_topic_are_searched_each_in_its_own_text() -> None:
+    row: Row = {
+        "topic": "talk about a solar roof",
+        "candidates": [
+            {"company": 1, "verdict": "no", "why_no": "Old."},
+            {"company": 2, "verdict": "yes", "passages": ["Roof, solar, panel."]},
+        ],
+    }
+    found, read = closest_to_topic(row, CHUNKS, embed)
+    no, yes = found["candidates"]
+    assert ids(no)[:2] == ["a2", "a3"]
+    assert no["closest_topic"] == row["topic"]
+    assert "why_no" not in no  # it was not written about these passages
+    assert yes == row["candidates"][1]
+    assert [c.chunk_id for c in read[1]][:2] == ["a2", "a3"]
+    judged = {**found, "candidates": [no | {"why_no": "Read."}, yes]}
+    assert closest_to_topic(judged, CHUNKS, embed)[0] == judged
+
+
 def test_the_saved_passages_are_what_the_real_model_finds(facts: Facts) -> None:
     """For the development questions about companies with text, which take a few seconds."""
     lines = (ROOT / "questions/dev.jsonl").read_text("utf-8").splitlines()
@@ -69,3 +88,12 @@ def test_the_saved_passages_are_what_the_real_model_finds(facts: Facts) -> None:
     assert len(own) == 2
     for row in own:
         assert closest(row, facts.chunks, model)[0] == row
+
+
+def test_the_saved_passages_of_a_topic_are_what_the_real_model_finds(facts: Facts) -> None:
+    """For the development question with the fewest candidates."""
+    lines = (ROOT / "questions/dev.jsonl").read_text("utf-8").splitlines()
+    rows = [row for row in map(json.loads, lines) if row["type"] == "text + links"]
+    row = min(rows, key=lambda row: len(row["candidates"]))
+    model = Embedder(load_config().dataset.model_path)
+    assert closest_to_topic(row, facts.chunks, model)[0] == row

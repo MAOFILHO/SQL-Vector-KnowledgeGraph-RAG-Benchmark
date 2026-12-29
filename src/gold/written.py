@@ -1,6 +1,7 @@
-"""Check the questions that are written by hand: meaning and no-answer.
+"""Check the questions that are written by hand: meaning, no-answer and text + links.
 
-A person writes the question, and the answer with its passages or the search words. They are kept
+A person writes the question, and the answer with its passages or the search words. For text +
+links, code finds the candidate companies and a person decides yes or no for each. They are kept
 in questions/dev.jsonl and questions/test.jsonl. This code finds the passages in the 10-K text and
 searches the facts, so that nobody has to trust the writer. Messages give question IDs only,
 because the test questions must stay hidden during tuning.
@@ -9,9 +10,12 @@ because the test questions must stay hidden during tuning.
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from functools import cached_property
 from typing import Any
 
 from src.gold.names import FirmNames, InsiderNames
+from src.gold.network import Network
+from src.gold.records import Records
 from src.load.normalise import Chunk, Facts
 from src.load.sentences import sentences
 
@@ -23,8 +27,10 @@ NO_ANSWER = "only 'not in the data' is correct"
 COUNTS = {
     ("dev", "meaning"): 4,
     ("dev", "no-answer"): 4,
+    ("dev", "text + links"): 4,
     ("test", "meaning"): 20,
     ("test", "no-answer"): 20,
+    ("test", "text + links"): 20,
 }
 TYPES = {type_ for _, type_ in COUNTS}
 BANNED = re.compile(
@@ -35,6 +41,10 @@ BANNED = re.compile(
 OPENING = "In this dataset, "
 CLOSEST_SAVED = 3
 COPIED_WORDS = 4  # this many words in a row, the same as in the company's text, is a copy
+# What a person or src/gold/closest.py wrote about a candidate. The rest is found again each time.
+WRITTEN = {"yes": ("passages",), "no": ("why_no", "closest_topic", "closest_passages")}
+MOST_BOARD_HOPS = 3  # from the start company to a candidate
+TOPIC_COMPANIES = range(4, 14)  # how many of the possible candidates should mention a topic
 AROUND_MATCH = 120  # characters shown on each side
 
 
@@ -63,11 +73,31 @@ class Sources:
         self.chunks_of: dict[int, list[Chunk]] = defaultdict(list)
         for chunk in facts.chunks:
             self.chunks_of[chunk.company_cik].append(chunk)
-        self._firms = FirmNames({c.cik: c.name for c in facts.companies})
+        self.names = {c.cik: c.name for c in facts.companies}
+        self._firms = FirmNames(self.names)
+        self._network = Network(Records(facts))
+        self._with_director = set(self._network.companies())
         self._insiders = InsiderNames({i.owner_cik: i.name for i in facts.insiders})
 
     def holds(self, chunk_id: str, passage: str) -> bool:
         return self._text_of.get(chunk_id) == passage
+
+    def candidates(self, start: int) -> dict[int, int]:
+        """The companies with 10-K text near the start company, with their board hops."""
+        if start not in self._with_director:
+            return {}
+        return {
+            cik: hops
+            for hops in range(1, MOST_BOARD_HOPS + 1)
+            for cik in self._network.at_board_hops(start, hops)
+            if self.chunks_of.get(cik)  # a plain look-up of a missing company adds an empty list
+        }
+
+    @cached_property
+    def possible_candidates(self) -> set[int]:
+        """Every company that is in a group of two or more candidates."""
+        groups = [self.candidates(start) for start in self._with_director]
+        return {cik for group in groups if len(group) > 1 for cik in group}
 
     def is_clear(self, row: Row) -> bool:
         """The name in the question means this one company or insider only."""
@@ -84,11 +114,49 @@ def complete(row: Row, sources: Sources) -> Row:
     elif row["type"] == "no-answer":
         found = _search(row, sources) | {"gold_in_words": "Not in the data"}
         rule = NO_ANSWER
+    elif row["type"] == "text + links":
+        found = _judged_candidates(row, sources)
+        rule = JUDGED
     else:
         return row
-    # The IDs of the evidence are not the answer, so `gold` stays empty.
+    # For the first two types `gold` stays empty: the IDs of the evidence are not the answer.
     fixed: Row = {"gold": [], "rule": rule, "board_hops": None}
     return {"owner_review": WAITING} | row | fixed | found
+
+
+def _judged_candidates(row: Row, sources: Sources) -> Row:
+    """The passage of each yes, and every match of the search words for each no."""
+    near = sources.candidates(row["company"])
+    candidates = []
+    for candidate in row["candidates"]:
+        cik = candidate["company"]
+        own = [_on_one_line(c) for c in sources.chunks_of.get(cik, [])]
+        found: Row = {"name": sources.names[cik], "board_hops": near.get(cik)}
+        if candidate["verdict"] == "yes":
+            about = {"question_id": row["question_id"], "company": cik}
+            found["evidence"] = [_find(p, about, sources) for p in candidate["passages"]]
+        else:
+            found["searched"] = len(own)
+            found["matches"] = list(_matches(row["keywords"], own))
+        written = ("company", "verdict", *WRITTEN.get(candidate["verdict"], ()))
+        candidates.append({key: candidate[key] for key in written if key in candidate} | found)
+    yes = [c for c in candidates if c["verdict"] == "yes"]
+    mention = [
+        cik
+        for cik in sources.possible_candidates
+        if any(_matches(row["topic_words"], map(_on_one_line, sources.chunks_of[cik])))
+    ]
+    return {
+        "candidates": candidates,
+        "topic_companies": len(mention),
+        "gold": [str(c["company"]) for c in yes],
+        "gold_in_words": "; ".join(f"{c['name']} ({c['company']})" for c in yes),
+    }
+
+
+def _on_one_line(chunk: Chunk) -> Place:
+    """So that a line break inside a phrase does not hide it from the word search."""
+    return Place(chunk.chunk_id, " ".join(body(chunk).split()))
 
 
 def body(chunk: Chunk) -> str:
@@ -161,6 +229,13 @@ def problems(
     for key in ("question_id", "text"):
         if len({row[key] for row in written}) < len(written):
             found.append(f"two questions have the same {key}")
+    linked = [row for row in written if row["type"] == "text + links"]
+    for what, keys in (
+        ("candidate group", [frozenset(c["company"] for c in r["candidates"]) for r in linked]),
+        ("topic", [r["topic"] for r in linked]),
+    ):
+        if len(set(keys)) < len(keys):
+            found.append(f"two questions have the same {what}")
     about = Counter(_about(row) for row in written)
     for row in written:
         found += [f"{row['question_id']}: {problem}" for problem in _broken(row, sources)]
@@ -183,37 +258,65 @@ def _broken(row: Row, sources: Sources) -> Iterable[str]:
         yield "does not hold the name it is about"
     if not sources.is_clear(row):
         yield "the name does not point to one record"
-    if "company" in row and _copies(row, sources):
+    companies = [row["company"]] if "company" in row else []
+    companies += [c["company"] for c in row.get("candidates", [])]
+    if any(_copies(row, cik, sources) for cik in companies):
         yield f"copies {COPIED_WORDS} or more words in a row from the company's text"
     if row["type"] == "meaning":
         if not row["gold_in_words"].strip():
             yield "has no answer"
         if not row["passages"]:
             yield "has no passage"
+    elif row["type"] == "text + links":
+        yield from _candidate_problems(row, sources)
     else:
         if not row["keywords"]:
             yield "has no keyword"
         if not row["why_no_answer"].strip():
             yield "does not say why there is no answer"
-        yield from _closest_problems(row, sources)
+        yield from _closest_problems(row, row.get("closest_question") == row["text"], sources)
+        if not row.get("closest_verdict", "").strip():
+            yield "has no verdict on its closest passages"
 
 
-def _closest_problems(row: Row, sources: Sources) -> Iterable[str]:
-    """The passages were found by src/gold/closest.py, and a person decided about them."""
+def _candidate_problems(row: Row, sources: Sources) -> Iterable[str]:
+    candidates = row["candidates"]
+    ciks = [c["company"] for c in candidates]
+    if sorted(ciks) != sorted(sources.candidates(row["company"])) or len(ciks) < 2:
+        yield f"its candidates are not the companies with text within {MOST_BOARD_HOPS} board hops"
+    if {c["verdict"] for c in candidates} != {"yes", "no"}:
+        yield "needs both a yes and a no, and each verdict must be yes or no"
+    if row["topic"] not in row["text"]:
+        yield "does not hold its topic"
+    if re.search("cyber", row["text"], re.I):
+        yield "is about cyber attacks, which nearly every company mentions"
+    if row["topic_companies"] not in TOPIC_COMPANIES:
+        yield f"its topic is in the text of {row['topic_companies']} of the possible companies"
+    if not row["keywords"]:
+        yield "has no keyword"
+    # By place, not by name or verdict, because those are part of the answer.
+    for place, c in enumerate(candidates, 1):
+        if not c.get("passages" if c["verdict"] == "yes" else "why_no"):
+            yield f"candidate {place} needs a passage or a reason for its verdict"
+        if c["verdict"] == "no":
+            for problem in _closest_problems(c, c.get("closest_topic") == row["topic"], sources):
+                yield f"candidate {place}: {problem}"
+
+
+def _closest_problems(row: Row, is_current: bool, sources: Sources) -> Iterable[str]:
+    """The passages were found by src/gold/closest.py for the present wording."""
     passages = row.get("closest_passages", [])
-    if len(passages) != CLOSEST_SAVED or row.get("closest_question") != row["text"]:
+    if len(passages) != CLOSEST_SAVED or not is_current:
         yield "its closest passages must be found again with src.gold.closest"
     elif not all(sources.holds(p["chunk_ids"][0], p["passage"]) for p in passages):
         yield "a closest passage is not in the 10-K text"
-    if not row.get("closest_verdict", "").strip():
-        yield "has no verdict on its closest passages"
 
 
-def _copies(row: Row, sources: Sources) -> bool:
+def _copies(row: Row, company: int, sources: Sources) -> bool:
     # The name is not a copied phrase, so the question is checked on each side of it.
     parts = row["text"].removeprefix(OPENING).split(row["called"])
     phrases = set().union(*(_runs(part) for part in parts))
-    return any(phrases & _runs(body(c)) for c in sources.chunks_of[row["company"]])
+    return any(phrases & _runs(body(c)) for c in sources.chunks_of.get(company, []))
 
 
 def _runs(text: str) -> set[tuple[str, ...]]:

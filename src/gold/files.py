@@ -30,6 +30,9 @@ COLUMNS = {
     "closest_passages_searched": "closest_searched",
     "closest_passages": "closest_passages",
     "closest_passages_verdict": "closest_verdict",
+    "topic_words": "topic_words",
+    "possible_companies_with_topic_words": "topic_companies",
+    "candidate_companies": "candidates",
 }
 SPLITS = ("dev", "test")
 
@@ -70,12 +73,14 @@ def _of_other_types(path: Path) -> list[Row]:
 
 
 def _cell(value: Any, key: str) -> str:
+    if key == "candidates":
+        return "\n\n".join(map(_candidate, value or []))
     if isinstance(value, dict):
         return "\n".join(f"{place.replace('_', ' ')}: {count}" for place, count in value.items())
     if isinstance(value, list) and value and isinstance(value[0], dict):
         return "\n\n".join(map(_evidence_or_match, value))
     if isinstance(value, list):
-        return ("; " if key == "keywords" else " ").join(value)
+        return ("; " if key in ("keywords", "topic_words") else " ").join(value)
     return "" if value is None else str(value)
 
 
@@ -83,3 +88,15 @@ def _evidence_or_match(item: Row) -> str:
     if "passage" in item:
         return f"[{', '.join(item['chunk_ids'])}]\n{item['passage']}"
     return f"[{item['where']}] \"{item['found']}\" in: ... {item['text']} ..."
+
+
+def _candidate(item: Row) -> str:
+    lines = [f"=== {item['name']} ({item['company']}), board hops: {item['board_hops']}"]
+    lines.append(f"Proposed: {item['verdict'].upper()}")
+    if item["verdict"] == "yes":
+        return "\n".join(lines + [_evidence_or_match(e) for e in item["evidence"]])
+    lines.append(f"Why: {item['why_no']}")
+    lines.append(f"Word search in {item['searched']} chunks: {len(item['matches'])} matches")
+    lines += map(_evidence_or_match, item["matches"])
+    lines.append("Closest passages by meaning:")
+    return "\n".join(lines + [_evidence_or_match(p) for p in item["closest_passages"]])

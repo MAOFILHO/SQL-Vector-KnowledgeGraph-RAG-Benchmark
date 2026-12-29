@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from src.config import ROOT
-from src.gold.written import NO_ANSWER, WAITING, Row, Sources, complete, problems
+from src.gold.written import NO_ANSWER, TYPES, WAITING, Row, Sources, complete, problems
 from src.load.normalise import Chunk, Company, Facts, Insider, InsiderLink, Subsidiary
 
 HEADER = "ACME CORP | 10-K filed 2022-01-05 | Item 1 Business\n"
@@ -119,7 +119,7 @@ def test_completing_twice_changes_nothing(acme: Sources) -> None:
 
 
 def test_other_types_stay_as_they_are(acme: Sources) -> None:
-    row = {"question_id": "dev-text-links-01", "type": "text + links"}
+    row = {"question_id": "dev-lookup-01", "type": "lookup"}
     assert complete(row, acme) == row
 
 
@@ -174,8 +174,152 @@ def test_letter_case_does_not_matter(acme: Sources) -> None:
 
 def test_the_saved_development_questions_follow_the_rules(facts: Facts) -> None:
     lines = (ROOT / "questions/dev.jsonl").read_text("utf-8").splitlines()
-    rows = [row for row in map(json.loads, lines) if row["type"] in ("meaning", "no-answer")]
+    rows = [row for row in map(json.loads, lines) if row["type"] in TYPES]
     sources = Sources(facts)
     assert [complete(row, sources) for row in rows] == rows
-    counts = {("dev", "meaning"): 4, ("dev", "no-answer"): 4}
+    counts = {("dev", "meaning"): 4, ("dev", "no-answer"): 4, ("dev", "text + links"): 4}
     assert problems({"dev": rows}, sources, counts) == []
+
+
+# --- Text + links ---
+
+
+def director(owner: int, company: int) -> InsiderLink:
+    return InsiderLink(
+        f"{owner}-{company}", owner, company, "Director", False, True, False, False, None,
+        date(2022, 1, 5), date(2022, 1, 4), "4",
+    )  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def chain() -> Sources:
+    """Start - One - Two - Three - Four, each joined to the next by one director. All have text."""
+    names = {1: "Start Inc", 2: "One Inc", 3: "Two Inc", 4: "Three Inc", 5: "Four Inc", 6: "No Text"}
+    names[7] = "Alone Inc"  # without a director
+    links = [director(10 + n, n) for n in range(1, 5)] + [director(10 + n, n + 1) for n in range(1, 5)]
+    links += [director(11, 6)]
+    texts = {
+        1: ["Start sees floods in one big old barn."],
+        2: ["Floods closed our\nplant.", "We sell cups.", "We sell mugs."],
+        3: ["A flood of orders came.", "We sell pens.", "We sell ink."],
+        4: ["Floods may hit us.", "We sell hats.", "We sell caps."],
+        5: ["Floods hurt us."],
+    }
+    return Sources(
+        Facts(
+            companies=[Company(cik, name, None, None, None, None) for cik, name in names.items()],
+            insiders=[Insider(10 + n, f"DOE {n}") for n in range(1, 5)],
+            filings=[],
+            insider_links=links,
+            subsidiaries=[],
+            chunks=[
+                chunk(f"{cik}:{i}", cik, text)
+                for cik, some in texts.items()
+                for i, text in enumerate(some)
+            ],
+        )
+    )
+
+
+TOPIC = "say that high water could harm them"
+LINKED: Row = {
+    "question_id": "dev-text-links-01",
+    "type": "text + links",
+    "text": f"In this dataset, of the companies near Start, which ones {TOPIC}?",
+    "company": 1,
+    "called": "Start",
+    "topic": TOPIC,
+    "topic_words": ["flood"],
+    "keywords": ["flood", "storm"],
+    "candidates": [
+        {"company": 2, "verdict": "yes", "passages": ["Floods closed our plant."]},
+        {
+            "company": 3,
+            "verdict": "no",
+            "why_no": "The flood is a flood of orders.",
+            "closest_topic": TOPIC,
+            "closest_passages": [
+                {"chunk_ids": ["3:0"], "passage": "A flood of orders came."},
+                {"chunk_ids": ["3:1"], "passage": "We sell pens."},
+                {"chunk_ids": ["3:2"], "passage": "We sell ink."},
+            ],
+        },
+        {"company": 4, "verdict": "yes", "passages": ["Floods may hit us."]},
+    ],
+}
+
+
+def with_candidate(place: int, change: Row) -> Row:
+    changed = [c | change if i == place else c for i, c in enumerate(LINKED["candidates"])]
+    return {"candidates": changed}
+
+
+def test_each_candidate_gets_its_passage_or_its_search(chain: Sources) -> None:
+    done = complete(LINKED, chain)
+    one, two, three = done["candidates"]
+    assert [c["board_hops"] for c in done["candidates"]] == [1, 2, 3]
+    assert one["evidence"] == [{"chunk_ids": ["2:0"], "passage": "Floods closed our\nplant."}]
+    assert two["matches"] == [
+        {"where": "3:0", "found": "flood", "text": "A flood of orders came."}
+    ]
+    assert two["searched"] == 3
+    assert done["gold"] == ["2", "4"]
+    assert done["gold_in_words"] == "One Inc (2); Three Inc (4)"
+    assert done["topic_companies"] == 5  # each of the five is a candidate of some other company
+    assert complete(done, chain) == done
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ({}, None),
+        ({"candidates": LINKED["candidates"][:2]}, "not the companies"),
+        (with_candidate(0, {"company": 5, "passages": ["Floods hurt us."]}), "not the companies"),
+        (with_candidate(0, {"passages": []}), "candidate 1 needs"),
+        (with_candidate(0, {"verdict": "maybe"}), "yes or no"),
+        (with_candidate(1, {"why_no": ""}), "candidate 2 needs"),
+        (with_candidate(1, {"closest_topic": "old"}), "found again"),
+        (with_candidate(1, {"verdict": "yes", "passages": ["We sell ink."]}), "both"),
+        ({"keywords": []}, "keyword"),
+        ({"topic": "fear storms"}, "topic"),
+        ({"topic_words": ["orders"]}, "of the possible companies"),
+        ({"text": f"In this dataset, are cyber attacks near Start, or who {TOPIC}?"}, "cyber"),
+        ({"text": f"In this dataset, a flood of orders came near Start, who {TOPIC}?"}, "cop"),
+        ({"text": f"In this dataset, near Start or in one big old barn, who {TOPIC}?"}, "cop"),
+        ({"company": 7, "called": "Alone"}, "not the companies"),
+    ],
+)
+def test_text_and_links_rules(
+    chain: Sources, monkeypatch: pytest.MonkeyPatch, change: Row, problem: str | None
+) -> None:
+    monkeypatch.setattr("src.gold.written.TOPIC_COMPANIES", range(4, 6))
+    found = problems({"dev": [complete({**LINKED, **change}, chain)]}, chain, counts={})
+    if problem is None:
+        assert found == []
+    else:
+        assert any(problem in line for line in found), found
+        assert not any(TOPIC in line for line in found)
+
+
+def test_no_two_questions_share_a_candidate_group_or_topic(chain: Sources) -> None:
+    done = complete(LINKED, chain)
+    found = problems({"dev": [done], "test": [done | {"question_id": "x"}]}, chain, counts={})
+    assert any("same candidate group" in line for line in found)
+    assert any("same topic" in line for line in found)
+
+
+def test_a_question_about_a_company_without_text_does_not_make_it_a_candidate(
+    chain: Sources,
+) -> None:
+    complete({**ABSENT, "company": 6, "called": "No Text"}, chain)
+    assert sorted(chain.candidates(1)) == [2, 3, 4]
+    assert 6 not in chain.possible_candidates
+
+
+def test_a_changed_verdict_leaves_nothing_of_the_old_one(chain: Sources) -> None:
+    done = complete(LINKED, chain)
+    one, two, three = done["candidates"]
+    changed = [one | {"verdict": "no"}, two | {"verdict": "yes", "passages": ["We sell ink."]}, three]
+    now_no, now_yes, _ = complete(done | {"candidates": changed}, chain)["candidates"]
+    assert not {"passages", "evidence"} & {*now_no}
+    assert not {"matches", "searched", "why_no", "closest_topic", "closest_passages"} & {*now_yes}
