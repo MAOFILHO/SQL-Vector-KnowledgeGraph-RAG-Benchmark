@@ -57,14 +57,14 @@ It fits because one source holds tables, text and links. Counts below were measu
 
 | Trap | Rule |
 |---|---|
-| `sections.jsonl` has no company ID | Join through `filings.jsonl` on `accession_number` |
+| `sections.jsonl` has `company_cik` on all 409 rows, and it agrees with `filings.jsonl` | Use it directly. No join is needed |
 | `subsidiaries.jurisdiction` sometimes holds a company name | Do not ask questions about jurisdiction |
-| `auditors.jsonl` has 20 rows | Do not use it |
-| 81 insider rows have a blank name | Keep the row. Match on `owner_cik`. Do not ask about these insiders by name |
+| `auditors.jsonl` has 20 rows, and some 10-K text names the auditor | Do not load it. Do not ask about auditors, not even as a "no answer" question |
+| 81 insider rows have a blank insider name and a blank company name | Keep the row. Match on `owner_cik` and `issuer_cik`. Do not ask about these insiders by name. Two companies have no name in any file: do not ask about them by name |
 | 22 full names belong to more than one ID | Use some of these on purpose in lookup questions |
 | Amended forms (`3/A`, `4/A`, `5/A`) repeat facts | Count distinct insiders or companies, not rows |
 | Company names vary or are blank for the same ID | Use one name per `cik`: from `companies.jsonl` first, then the latest non-blank name in `owner_edges.jsonl` |
-| Only 15 companies have both 10-K text and a place in the large director network | This limits "text + links" questions; see section 5 |
+| Only 22 companies with 10-K text share a director with another company (15 of them in the large network) | This limits "text + links" questions; see section 5 |
 
 **Time limit of the data:** filings are from January 2022 and insider forms from Q1 2022. Every question must say "in this dataset". The answers are not current facts.
 
@@ -82,9 +82,12 @@ questions + gold answers -> runner -> saved answers -> scorer -> report
 |---|---|---|
 | Language | Python 3.12+ | The data, statistics and database tools are all available in it |
 | SQL + vector | `pgvector/pgvector:1.0.0-pg17` in Docker | One container serves two arms |
+| Ports | Set in `config.yaml`. Default: Postgres 5434, Neo4j 7474 and 7687. Never 5432 or 5433 | Another project on this machine uses 5432 and 5433 |
 | Graph | Neo4j Community in Docker, exact version pinned at setup | The earlier test could not include Neo4j; this closes that gap |
 | Embeddings | `all-MiniLM-L6-v2`, included in the dataset repo | Runs locally, no API cost |
-| LLM | One model, temperature 0 where the model allows it, set in `config.yaml` | The engine must be the only variable |
+| LLM for all arms | Claude Haiku 5.5 (`claude-haiku-5-5`), set in `config.yaml`. Same effort setting for every arm; temperature 0 only if the model accepts it | The engine must be the only variable |
+| LLM judge | Claude Sonnet 5.6 (`claude-sonnet-5-6`), set in `config.yaml` | A stronger model than the one it judges |
+| API key | Read `BENCH_ANTHROPIC_API_KEY` from `.env` (gitignored) and pass it to the client explicitly. If it is missing, stop with an error | Never read, set or fall back to `ANTHROPIC_API_KEY`: that would change how Claude Code is billed |
 
 ### Fairness rules (most important part of this spec)
 
@@ -94,15 +97,15 @@ questions + gold answers -> runner -> saved answers -> scorer -> report
    - `kg`: nodes and links, plus chunk text with a Neo4j full-text index. No vector index.
 2. **Same chunks.** All arms use identical chunk text and chunk IDs.
 3. **Same effort.** Each arm gets the same answer prompt, a schema description of similar length, and at most 3 tool calls per question.
-4. **Same tuning.** Tune only on the 24 development questions. Freeze all prompts before the test questions run. Record the git commit of the freeze.
+4. **Same tuning.** Tune only on the 24 development questions. Freeze all prompts, including the router's, before the test questions run. Record the git commit of the freeze. If development scores are poor, ask the owner before the freeze about moving all arms to Claude Sonnet 5.6.
 5. **Same repair policy.** A failed query returns its error text to the LLM and uses one of the 3 calls.
 6. **Read-only access.** Database users for the arms cannot write. Each query has a 30-second limit.
 
 The `kg` arm may use query templates as tools (`find_company`, `shortest_path`, `within_hops`) as well as free Cypher. If it does, the `sql` arm gets the same operations as SQL functions. Reason: a student project (`CodeAlekh/vector-vs-graph-rag`) reports about 10% accuracy with LLM-written Cypher, so a free-Cypher test alone would measure the LLM, not the graph.
 
-## 5. Questions: 120 test + 24 development
+## 5. Questions: 140 test + 24 development
 
-20 test and 4 development questions per type.
+20 test questions per type, except multi-hop, which has 40. 4 development questions per type.
 
 | Type | Example | Gold answer source | Expected winner (hypothesis) |
 |---|---|---|---|
@@ -110,14 +113,17 @@ The `kg` arm may use query templates as tools (`find_company`, `shortest_path`, 
 | 2. Totals | Which company has the most distinct directors? | Python | SQL |
 | 3. Multi-hop | What is the shortest director path from company A to company B? | Python (NetworkX) | KG |
 | 4. Meaning | What does company A say about supply shortages? | Human | Vector |
-| 5. Text + links | Of the companies one board hop from A that have 10-K text here, which mention cyber attacks as a risk? | Python for links, human for text | Router |
-| 6. No answer | Who audits company Z? (not in the data) | Checked absent | None |
+| 5. Text + links | Of the companies within 3 board hops of Exelon that have 10-K text here, which discuss ransomware? | Python for links, human for text | Router |
+| 6. No answer | What Scope 3 emissions did Lockheed Martin report? (not in the data) | Checked absent from tables and text | None |
 
 Rules:
 
-- **Multi-hop mix:** 5 questions each at 1, 2, 3 and 4 board hops, so the report can show accuracy by depth.
+- **Multi-hop mix:** 10 test questions and 1 development question each at 1, 2, 3 and 4 board hops, so the report can show accuracy by depth.
 - **Several valid paths:** any path of the correct length passes if every link exists in the data. Score the path with code, not with an LLM.
-- **Type 5 has thin data.** Before writing them, count how many valid questions exist. If fewer than 24, reduce the number and say so in the report. Do not repeat near-identical questions.
+- **Type 5 candidates:** a candidate is a company with 10-K text within 3 board hops of company A, not counting A itself. Each question needs at least 2 candidates. No two questions, test or development, may have the same candidate group. The data offers 87 different groups.
+- **Type 5 topics:** use topics that some candidates discuss and others do not. 17 companies can appear in a group of 2 or more, so use topics that about 4 to 13 of the 17 discuss. By keyword count: ransomware 8, GDPR 10, hurricanes 9, export controls 7. A human confirms each one. Do not use cyber attacks: nearly every company mentions them.
+- **Type 5 limit, state it in the report:** only 22 companies with text share a director with another company, and only 17 of them can appear in these questions. The questions reuse the same companies' text, so they are not fully independent.
+- **Type 6 check:** confirm that the answer is absent from the tables AND from the 10-K text, with a keyword search and then a human look at any match.
 - **Wording:** a question must not name a table, a link type or an engine.
 - **Order:** write all questions before any arm runs.
 
@@ -147,9 +153,20 @@ Use these three as unit tests for the gold-answer code. Do not use them as test 
 **Statistics**
 
 - Run each question 3 times per arm. A question counts as solved when at least 2 of 3 runs are correct.
-- Compare arms with the exact McNemar test on the same questions, and give 95% bootstrap intervals.
-- With 20 questions per type, a 5–0 split is not significant (p = 0.06) and 6–0 is (p = 0.03). Label smaller gaps "no clear difference".
-- Types 1–6 have three main arm pairs each. Apply the Holm correction across these 18 tests.
+- Test one main comparison per type with the exact McNemar test on the same questions. These are fixed in advance:
+
+| Type | Main comparison |
+|---|---|
+| 1. Lookup | `sql` vs `kg` |
+| 2. Totals | `sql` vs `kg` |
+| 3. Multi-hop | `kg` vs `sql` |
+| 4. Meaning | `vector` vs `sql` |
+| 5. Text + links | `router` vs `kg` |
+| 6. No answer | `vector` vs `kg` |
+
+- Apply the Holm correction across these 6 tests. Everything else, including accuracy by hop depth, is descriptive only: no p-values and no claimed winner.
+- Give 95% bootstrap intervals for each arm's score.
+- A split counts only the questions that one arm solved and the other did not. With Holm, the smallest of the 6 p-values must be at most 0.0083, which needs at least an 8–0 split (p = 0.008). A 6–0 split (p = 0.03) is significant only if the other five tests have already passed. Label any result that fails "no clear difference".
 
 ## 7. Speed track (separate from accuracy)
 
@@ -159,6 +176,8 @@ The SEC network is sparse, so it cannot show where dense links hurt SQL. Use gen
 - Replace Kuzu with Neo4j. The Kuzu project was archived in October 2025.
 - Sweep links per node (5, 10, 25, 50, 100) against hops (1–6).
 - Write each query in two styles, simple and optimised. Earlier results changed by about 90× from style alone.
+- Limit each query to 60 seconds. Report a timeout as a timeout, never as a time. After one, skip deeper hops for that query style on that engine and link density, and mark them as skipped.
+- Stop all other Docker containers first, including the owner's other project. Ask before stopping them, and restart them afterwards.
 - Report median and slowest time, warm cache, one user, and the machine used.
 
 Earlier result to confirm or reject with Neo4j: at 10 links per node Postgres won through 4 hops; at 100 links per node the graph engine was 13× faster at 3 hops and 56× faster at 5.
@@ -171,24 +190,35 @@ Each milestone works end to end before the next one starts.
 |---|---|---|---|
 | 1 | Setup and load | `make up && make load` fills both databases | Counts match section 3 in both databases |
 | 2 | Thin slice: 1 lookup question through 3 arms | Three answers side by side in the terminal | Correct, time and tokens are saved for each arm |
-| 3 | Question set and gold answers | A reviewable `questions.csv` | Worked examples pass; owner approves types 4 and 5 |
-| 4 | Full arms, tuned on development questions | Development score per arm | Prompts frozen and commit recorded |
+| 3 | Question set and gold answers | A reviewable `questions.csv` | Worked examples pass; type 6 answers checked absent; owner approves types 4 and 5 |
+| 4 | All four arms, including the router, tuned on development questions | Development score per arm | Router choice is logged for each question; prompts frozen and commit recorded |
 | 5 | Test run and scoring | `make score` prints the results table | Re-scoring gives identical numbers with no LLM calls |
 | 6 | Speed track with Neo4j | Chart: where graph becomes faster than SQL | All engines return the same answers |
-| 7 | Router arm | A fourth column in the results | Router choice is logged for each question |
-| 8 | Report and README | Decision table, limits, one-command re-run | A fresh clone reproduces the tables |
+| 7 | Report and README | Decision table, limits, one-command re-run | A fresh clone reproduces the tables |
 
 **Stop and ask the owner:**
 
 - After milestone 3 (approve questions).
+- Before the prompt freeze in milestone 4, if development scores are poor (decide whether to move to Sonnet).
 - Before the first paid LLM call in any milestone, and again before milestone 5 (approve cost). Show the estimated cost each time.
 
 **Before the first paid LLM call:** build the spend tracking and the hard stop described in section 9.
 
 ## 9. Cost control
 
-- The test run is 120 questions × 4 arms × 3 runs = 1,440 attempts.
-- Planning estimate: about 6M tokens in total. Basis: a similar published study averaged about 4,350 tokens per attempt. Measure the real average in milestone 4 and update this figure.
+- The test run is 140 questions × 4 arms × 3 runs = 1,680 attempts.
+- Planning estimate, to be replaced with measured numbers in milestone 4:
+
+| Part | Calls | Tokens | Cost |
+|---|---|---|---|
+| Test run, Haiku 5.5 | 1,680 attempts | 7.3M | $1.02 |
+| Tuning, Haiku 5.5: 10 passes × 24 questions × 4 arms | 960 attempts | 4.2M | $0.59 |
+| Judge, Sonnet 5.6: types 4 and 5, 480 test + 320 tuning answers | 800 calls | 2.0M | $7.20 |
+| **Total** | | **13.5M** | **about $9** |
+
+- Prices per million tokens, checked on 2026-12-28: Haiku 5.5 $0.10 input and $0.50 output (prompts up to 100,000 tokens; longer prompts cost 5 times as much), Sonnet 5.6 $2 input and $10 output.
+- Assumptions: 4,350 tokens per attempt, from a similar published study, with 90% input; 2,000 input and 500 output tokens per judge call; 10 tuning passes. Thinking tokens are billed as output and could raise the total.
+- With Sonnet 5.6 for all arms, the same plan costs about $39, which is over the limit. Moving to Sonnet needs a higher limit or a smaller plan, approved by the owner.
 - `make estimate` prints the expected cost at the current model price. Show it to the owner at each cost approval in section 8.
 - `max_spend_usd` in `config.yaml` is a total for the whole project, not per run. Default: 25. It covers every paid LLM call in every milestone, including tuning, the LLM judge and the router.
 - Record the cost of every paid call in one saved running total that survives restarts. All paid calls stop when the total reaches the limit.
@@ -199,6 +229,7 @@ Each milestone works end to end before the next one starts.
 
 ```
 SPEC.md  README.md  Makefile  docker-compose.yml  config.yaml
+.env           API key, gitignored
 src/load/      normalise and load
 src/arms/      sql.py  vector.py  kg.py  router.py   (same interface)
 src/gold/      gold answers; must not import from src/arms or use a database
@@ -222,7 +253,7 @@ Every arm has one function: `answer(question) -> {answer, evidence_ids, abstaine
 ## 12. Assumptions
 
 1. Python is acceptable for this project.
-2. Docker Desktop runs on the laptop with about 8 GB of memory available to it.
+2. Docker runs on the laptop through Colima, with 8 GB of memory assigned to it.
 3. The owner can review about 48 questions by hand (types 4 and 5).
 4. One LLM is enough for version 1. Results may differ with another model, and the report must say so.
 
