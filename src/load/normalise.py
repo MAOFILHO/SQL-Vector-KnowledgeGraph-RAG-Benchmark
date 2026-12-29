@@ -1,13 +1,14 @@
 """Turn the staged SEC files into the one set of facts that every engine loads."""
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 Row = dict[str, Any]
+Split = Callable[[str, str], list[str]]  # header and text in, chunks out
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,30 +68,47 @@ class Subsidiary:
 
 
 @dataclass(frozen=True, slots=True)
+class Chunk:
+    """A piece of one 10-K section. The text starts with a line that says where it is from."""
+
+    chunk_id: str  # accession number, item code and position in the section
+    accession_number: str
+    company_cik: int
+    item_code: str
+    item_title: str
+    position: int
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class Facts:
     companies: list[Company]
     insiders: list[Insider]
     filings: list[Filing]
     insider_links: list[InsiderLink]
     subsidiaries: list[Subsidiary]
+    chunks: list[Chunk]
 
 
-def normalise(staging: Path) -> Facts:
+def normalise(staging: Path, split: Split) -> Facts:
     company_rows = _read(staging / "companies.jsonl")
     filing_rows = _read(staging / "filings.jsonl")
     link_rows = _read(staging / "owner_edges.jsonl")
     subsidiary_rows = _read(staging / "subsidiaries.jsonl")
+    section_rows = _read(staging / "sections.jsonl")
     _check_same_companies(company_rows, filing_rows)
+    companies = _companies(company_rows, link_rows)
+    filings = sorted((_filing(r) for r in filing_rows), key=lambda f: f.accession_number)
 
     return Facts(
-        companies=_companies(company_rows, link_rows),
+        companies=companies,
         insiders=[
             Insider(owner_cik, name)
             for owner_cik, name in sorted(
                 _latest_names(link_rows, "owner_cik", "owner_name").items()
             )
         ],
-        filings=sorted((_filing(r) for r in filing_rows), key=lambda f: f.accession_number),
+        filings=filings,
         insider_links=sorted(
             (_insider_link(r) for r in link_rows),
             key=lambda x: (x.accession_number, x.owner_cik, x.issuer_cik),
@@ -105,6 +123,7 @@ def normalise(staging: Path) -> Facts:
             )
             for line, r in enumerate(subsidiary_rows, start=1)
         ],
+        chunks=_chunks(section_rows, companies, filings, split),
     )
 
 
@@ -182,3 +201,31 @@ def _insider_link(r: Row) -> InsiderLink:
         period_of_report=date.fromisoformat(r["period_of_report"]),
         doc_type=r["doc_type"],
     )
+
+
+def _chunks(
+    section_rows: list[Row], companies: list[Company], filings: list[Filing], split: Split
+) -> list[Chunk]:
+    names = {c.cik: c.name for c in companies}
+    by_accession = {f.accession_number: f for f in filings}
+    chunks = []
+    for r in sorted(section_rows, key=lambda r: (r["accession_number"], r["item_code"])):
+        filing = by_accession[r["accession_number"]]
+        # Without this line, a chunk on its own does not say which company it is about.
+        header = (
+            f"{names[r['company_cik']]} | {filing.form_type} filed {filing.filing_date} | "
+            f"Item {r['item_code']} {r['item_title']}"
+        )
+        for position, text in enumerate(split(header, r["section_text"]), start=1):
+            chunks.append(
+                Chunk(
+                    chunk_id=f"{r['accession_number']}:{r['item_code']}:{position:04}",
+                    accession_number=r["accession_number"],
+                    company_cik=r["company_cik"],
+                    item_code=r["item_code"],
+                    item_title=r["item_title"],
+                    position=position,
+                    text=text,
+                )
+            )
+    return chunks

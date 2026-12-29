@@ -4,7 +4,8 @@ from typing import Any
 
 import pytest
 
-from src.load.normalise import normalise
+from src.load.normalise import Facts
+from src.load.normalise import normalise as normalise_with
 
 COMPANY = {
     "cik": 1,
@@ -32,6 +33,21 @@ SUBSIDIARY = {
     "name_normalized": "alpha sub",
     "jurisdiction": None,
 }
+SECTION = {
+    "accession_number": "f-1",
+    "company_cik": 1,
+    "item_code": "1A",
+    "item_title": "Risk Factors",
+    "section_text": "Supply is short.|Prices rise.",
+}
+
+
+def split_at_bars(header: str, body: str) -> list[str]:
+    return [f"{header}\n{part}" for part in body.split("|")]
+
+
+def normalise(folder: Path) -> Facts:
+    return normalise_with(folder, split_at_bars)
 
 
 def link(accession: str, **changes: Any) -> dict[str, Any]:
@@ -59,6 +75,7 @@ def staging(folder: Path, links: list[dict[str, Any]]) -> Path:
         "filings": [FILING],
         "owner_edges": links,
         "subsidiaries": [SUBSIDIARY],
+        "sections": [SECTION],
     }
     for name, rows in files.items():
         text = "".join(json.dumps(row) + "\n" for row in rows)
@@ -123,3 +140,11 @@ def test_filing_company_missing_from_companies_file_is_an_error(tmp_path: Path) 
     (tmp_path / "companies.jsonl").write_text("")
     with pytest.raises(ValueError, match=r"companies.jsonl.*\b1\b"):
         normalise(tmp_path)
+
+
+def test_chunks_say_where_they_are_from(tmp_path: Path) -> None:
+    facts = normalise(staging(tmp_path, [link("a")]))
+    assert [(c.chunk_id, c.company_cik, c.text) for c in facts.chunks] == [
+        ("f-1:1A:0001", 1, "Alpha Inc | 8-K filed 2022-01-31 | Item 1A Risk Factors\nSupply is short."),
+        ("f-1:1A:0002", 1, "Alpha Inc | 8-K filed 2022-01-31 | Item 1A Risk Factors\nPrices rise."),
+    ]

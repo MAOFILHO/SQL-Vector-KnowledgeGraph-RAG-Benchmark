@@ -6,7 +6,7 @@ up: ## Start the databases and wait until they are ready
 down: ## Stop the databases. The loaded data is kept
 	uv run python -m src.containers down
 
-load: ## Download the dataset if needed, load it and check the counts
+load: ## Download the dataset if needed, load every engine and check the counts. Takes about 5 minutes
 	uv run python -m src.load
 
 test: up ## Run all tests. Test files run side by side, three at a time

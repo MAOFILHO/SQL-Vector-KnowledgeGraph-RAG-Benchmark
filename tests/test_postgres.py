@@ -15,7 +15,7 @@ from src.load.postgres import connect_admin, connect_arms, load_postgres, set_up
 CONFIG = load_config()
 EXPECTED = CONFIG.dataset.expected_counts
 TEST_DB = replace(CONFIG.postgres, database="benchmark_test")
-TABLES = ["companies", "insiders", "filings", "insider_links", "subsidiaries"]
+TABLES = ["companies", "insiders", "filings", "insider_links", "subsidiaries", "chunks"]
 
 
 @pytest.fixture(scope="module")
@@ -27,7 +27,10 @@ def loaded(facts: Facts) -> Iterator[PostgresConfig]:
                 admin.execute("CREATE DATABASE benchmark_test")
 
     recreate(create=True)
-    load_postgres(facts, TEST_DB, EXPECTED)
+    result = load_postgres(facts, TEST_DB, EXPECTED)
+    assert result.counts == EXPECTED
+    assert result.seconds > 0
+    assert result.storage_bytes > 10_000_000
     yield TEST_DB
     recreate(create=False)
 
@@ -60,6 +63,21 @@ def test_loaded_facts_answer_the_worked_examples_in_the_spec(loaded: PostgresCon
     assert most_directors is not None
     assert (most_directors[0].casefold(), most_directors[1]) == ("ncino, inc.", 29)
     assert pharma == 336
+
+
+def test_chunks_are_the_shared_ones(facts: Facts, loaded: PostgresConfig) -> None:
+    with connect_arms(loaded) as arms:
+        found = arms.execute("SELECT chunk_id, text FROM chunks").fetchall()
+    assert sorted(found) == sorted((c.chunk_id, c.text) for c in facts.chunks)
+
+
+def test_chunks_can_be_searched_by_word(loaded: PostgresConfig) -> None:
+    with connect_arms(loaded) as arms:
+        found = arms.execute(
+            "SELECT text FROM chunks WHERE search @@ websearch_to_tsquery('english', 'hurricane')"
+        ).fetchall()
+    assert found
+    assert all("hurricane" in text.casefold() for (text,) in found)
 
 
 def test_loading_twice_gives_the_same_result(facts: Facts, loaded: PostgresConfig) -> None:

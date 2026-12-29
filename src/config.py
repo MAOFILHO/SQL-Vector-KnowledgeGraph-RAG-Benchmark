@@ -1,6 +1,6 @@
 """Read config.yaml. This is the only place that knows its layout."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -22,6 +22,7 @@ def _check_port(engine: str, port: int) -> None:
 class PostgresConfig:
     port: int
     database: str
+    vector_database: str
     admin_user: str
     admin_password: str
     arms_user: str
@@ -30,6 +31,11 @@ class PostgresConfig:
 
     def __post_init__(self) -> None:
         _check_port("Postgres", self.port)
+
+    @property
+    def vector_store(self) -> "PostgresConfig":
+        """The vector arm's database. A query in one database cannot read the other."""
+        return replace(self, database=self.vector_database)
 
 
 @dataclass(frozen=True)
@@ -52,6 +58,15 @@ class DatasetConfig:
     commit: str
     path: Path
     expected_counts: dict[str, int]
+
+    @property
+    def staging_path(self) -> Path:
+        return self.path / "data/staging"
+
+    @property
+    def model_path(self) -> Path:
+        """The embedding model that comes with the dataset."""
+        return self.path / "data/models/all-MiniLM-L6-v2"
 
 
 @dataclass(frozen=True)

@@ -25,13 +25,39 @@ def test_every_fact_is_loaded_once(facts: Facts, loaded: Neo4jConfig) -> None:
         "Insider": len(facts.insiders),
         "Filing": len(facts.filings),
         "Subsidiary": len(facts.subsidiaries),
+        "Chunk": len(facts.chunks),
     }
     assert dict(rows(loaded, "MATCH ()-[r]->() RETURN type(r), count(*)")) == {
         "INSIDER_OF": len(facts.insider_links),
         "FILED": len(facts.filings),
         "HAS_SUBSIDIARY": len(facts.subsidiaries),
         "LISTS": len(facts.subsidiaries),
+        "HAS_CHUNK": len(facts.chunks),
+        "CONTAINS": len(facts.chunks),
     }
+
+
+def test_chunks_are_the_shared_ones(facts: Facts, loaded: Neo4jConfig) -> None:
+    found = rows(
+        loaded,
+        """MATCH (c:Company)-[:HAS_CHUNK]->(n:Chunk)<-[:CONTAINS]-(f:Filing)
+           RETURN n.chunk_id, n.text, c.cik, f.accession_number""",
+    )
+    assert sorted(found) == sorted(
+        [c.chunk_id, c.text, c.company_cik, c.accession_number] for c in facts.chunks
+    )
+
+
+def test_chunks_can_be_searched_by_word_but_not_by_vector(loaded: Neo4jConfig) -> None:
+    found = rows(
+        loaded,
+        "CALL db.index.fulltext.queryNodes('chunk_text', 'hurricane') YIELD node RETURN node.text",
+    )
+    assert found
+    assert all("hurricane" in text.casefold() for [text] in found)
+    types = {kind for [kind] in rows(loaded, "SHOW INDEXES YIELD type RETURN type")}
+    assert "FULLTEXT" in types
+    assert "VECTOR" not in types
 
 
 def test_amended_forms_do_not_duplicate_insiders_or_companies(loaded: Neo4jConfig) -> None:

@@ -5,8 +5,12 @@ description = "SQL vs vector vs knowledge graph on one dataset"
 requires-python = "==3.12.*"
 dependencies = [
     "neo4j>=6.4.1",
+    "numpy>=2.6.0",
+    "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.11",
     "pyyaml>=6.0.5",
+    "sentence-transformers>=6.3.0",
+    "tokenizers>=0.23.3",
 ]
 
 [tool.uv]

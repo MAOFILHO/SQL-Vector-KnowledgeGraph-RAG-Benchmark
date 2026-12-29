@@ -3,6 +3,7 @@
 postgres:
   port: 5434 # never 5432 or 5433: another project uses them
   database: benchmark
+  vector_database: benchmark_vector # the vector arm's own store, on the same server
   admin_user: benchmark_admin
   admin_password: benchmark_admin
   arms_user: benchmark_arms # what the arms use; cannot write
@@ -29,3 +30,5 @@ dataset:
     companies with insider links: 5161
     subsidiaries: 3815
     parent companies: 74
+    10-K sections: 409
+    companies with 10-K text: 115

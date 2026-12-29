@@ -1,12 +1,14 @@
 import pytest
 
 from src.config import ROOT, load_config
+from src.load.chunks import Splitter
 from src.load.normalise import Facts, normalise
 
 
 @pytest.fixture(scope="session")
 def facts() -> Facts:
-    staging = load_config().dataset.path / "data/staging"
+    dataset = load_config().dataset
+    staging = dataset.staging_path
     if not staging.exists():
         pytest.fail(f"No dataset in {staging.relative_to(ROOT)}. Run `make load` first.")
-    return normalise(staging)
+    return normalise(staging, Splitter(dataset.model_path).split)

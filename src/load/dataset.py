@@ -17,7 +17,7 @@ def ensure_dataset(config: DatasetConfig) -> Path:
         _check_commit(config)
     else:
         _download(config)
-    return config.path / "data" / "staging"
+    return config.staging_path
 
 
 def _check_commit(config: DatasetConfig) -> None:

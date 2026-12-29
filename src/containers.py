@@ -3,6 +3,9 @@
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 
 from src.config import ROOT, Neo4jConfig, load_config
 
@@ -35,6 +38,37 @@ def compose(args: list[str], neo4j: Neo4jConfig, neo4j_read_only: bool = True) -
 def start_neo4j(config: Neo4jConfig, read_only: bool) -> None:
     """Start Neo4j in this mode and wait until it is ready. Restarts it if the mode changes."""
     compose(["up", "--detach", "--wait", "neo4j"], config, neo4j_read_only=read_only)
+
+
+@contextmanager
+def temporary_neo4j(config: Neo4jConfig, name: str, port_offset: int) -> Iterator[Neo4jConfig]:
+    """Settings for an empty Neo4j beside the benchmark one. Removed with its data at the end."""
+    temporary = replace(
+        config,
+        project=f"{config.project}-{name}",
+        http_port=config.http_port + port_offset,
+        bolt_port=config.bolt_port + port_offset,
+    )
+    remove = ["down", "--volumes", "--timeout", "0"]
+    compose(remove, temporary)
+    try:
+        yield temporary
+    finally:
+        compose(remove, temporary)
+
+
+def neo4j_storage_bytes(config: Neo4jConfig) -> int:
+    """The size of the data and index files, without the transaction logs."""
+    container = f"{config.project}-neo4j-1"
+    found = subprocess.run(
+        ["docker", "exec", container, "du", "-sk", "/data/databases/neo4j"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if found.returncode:
+        raise ContainerError(f"Could not measure the storage of Neo4j: {found.stderr.strip()}")
+    return int(found.stdout.split()[0]) * 1024
 
 
 def _has_neo4j_data(config: Neo4jConfig) -> bool:
