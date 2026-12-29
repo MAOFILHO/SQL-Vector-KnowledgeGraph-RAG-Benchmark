@@ -63,10 +63,14 @@ def show(question: Question, attempt: Attempt) -> None:
         print(f"\nDatabase call {number}{' (failed)' if call.failed else ''}:")
         print(call.arguments.get("query", call.arguments))
         print(f"\n{call.result}")
+        if call.result_cut:
+            print(f"(Original length: {call.original_length:,} characters)")
     nothing = "not in the data" if answer.abstained else "none given"
     print(f"\nAnswer:       {', '.join(answer.answer) or nothing}")
     print(f"Right answer: {', '.join(question.gold)}")
     print(f"Correct:      {'yes' if attempt.correct else 'no'}")
+    if answer.reply_cut_off:
+        print("Cut off:      yes, a reply hit the token limit before the final answer")
     print(f"Evidence:     {', '.join(answer.evidence_ids) or 'none'}")
     print(f"Time:         {answer.total_ms:.1f} ms, of which database {answer.db_ms:.1f} ms")
     print(f"Tokens:       {answer.tokens.input} in, {answer.tokens.output} out ({answer.model})")

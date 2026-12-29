@@ -15,11 +15,19 @@ class QueryFailed(Exception):
 
 
 @dataclass(frozen=True)
+class Result:
+    text: str
+    cut: bool
+    length: int  # in characters, before any cut
+    writing_ms: float = 0  # spent on writing out and measuring rows, not on the database
+
+
+@dataclass(frozen=True)
 class Tool:
     name: str
     description: str
     input_schema: dict[str, Any]
-    run: Callable[[dict[str, Any]], str]
+    run: Callable[[dict[str, Any]], Result]
 
 
 @dataclass(frozen=True)
@@ -33,19 +41,22 @@ class ToolCall:
     name: str
     arguments: dict[str, Any]
     result: str
+    result_cut: bool
+    original_length: int  # of the result, in characters, before any cut
     failed: bool
-    ms: float  # the query and reading its rows, on this side of the connection
+    ms: float  # the query and reading all its rows, also those that were cut
 
 
 @dataclass(frozen=True)
 class Answer:
-    answer: list[str]  # empty but not abstained: the arm never gave a final answer
+    answer: list[str]  # empty but not abstained: the arm gave no final answer
     evidence_ids: list[str]
     abstained: bool
     tokens: Tokens
     db_ms: float
     total_ms: float
     model: str
+    reply_cut_off: bool  # a reply hit max_output_tokens, so there is no final answer
     calls: list[ToolCall]
 
 
@@ -87,6 +98,9 @@ class Arm:
             reply = self._llm.reply(self._request(messages))
             input_tokens += reply.input_tokens
             output_tokens += reply.output_tokens
+            reply_cut_off = reply.stop_reason == "max_tokens"
+            if reply_cut_off:
+                break  # what there is of it is unfinished, so none of it is used
             uses = [block for block in reply.content if block["type"] == "tool_use"]
             finals = [use["input"] for use in uses if use["name"] == "answer"]
             if finals and _well_formed(finals[0]):
@@ -110,6 +124,7 @@ class Arm:
             db_ms=sum(call.ms for call in calls),
             total_ms=(time.perf_counter() - start) * 1000,
             model=reply.model,
+            reply_cut_off=reply_cut_off,
             calls=calls,
         )
 
@@ -152,30 +167,37 @@ class Arm:
                 raise QueryFailed(f"There is no tool named {name}.")
             result, failed = self._tools[name].run(arguments), False
         except QueryFailed as error:
-            result, failed = str(error), True
-        return ToolCall(name, arguments, result, failed, (time.perf_counter() - start) * 1000)
+            result, failed = Result(str(error), cut=False, length=len(str(error))), True
+        ms = (time.perf_counter() - start) * 1000 - result.writing_ms
+        return ToolCall(name, arguments, result.text, result.cut, result.length, failed, ms)
 
 
-def format_rows(columns: Sequence[str], rows: Iterable[Sequence[Any]], limit: int) -> str:
-    """One JSON list per line, below the column names. Stops reading rows at the limit."""
+def format_rows(columns: Sequence[str], rows: Iterable[Sequence[Any]], limit: int) -> Result:
+    """One JSON list per line, below the column names, cut at the limit.
+
+    Reads every row even after the cut, one at a time, to measure the original length.
+    """
     lines = [json.dumps(columns)]
-    size = len(lines[0])
+    length = len(lines[0])
+    note = ""
+    writing = 0.0
     for row in rows:
+        start = time.perf_counter()
         line = json.dumps(row, default=str, ensure_ascii=False)
-        size += len(line) + 1
-        if size > limit and len(lines) == 1:
-            lines += [line[: limit - len(lines[0])], "(Cut here: this row was too long.)"]
-            break
-        if size > limit:
-            lines.append(
+        writing += time.perf_counter() - start
+        length += len(line) + 1
+        if length <= limit:
+            lines.append(line)
+        elif not note and len(lines) == 1:
+            lines.append(line[: limit - len(lines[0])])
+            note = "(Cut here: this row was too long.)"
+        elif not note:
+            note = (
                 f"(Cut here: there are more rows, but a result can have only {limit:,} "
                 f"characters. Rows shown: {len(lines) - 1}.)"
             )
-            break
-        lines.append(line)
-    else:
-        lines.append(f"(Rows: {len(lines) - 1})")
-    return "\n".join(lines)
+    lines.append(note or f"(Rows: {len(lines) - 1})")
+    return Result("\n".join(lines), cut=bool(note), length=length, writing_ms=writing * 1000)
 
 
 def _well_formed(given: Any) -> bool:

@@ -1,12 +1,13 @@
 """The rules that every arm shares, with a fake LLM and a fake database tool."""
 
+import time
 from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from src.arms.arm import Arm, QueryFailed, Tool
-from src.arms.llm import FakeLLM, Step, call_tool
+from src.arms.arm import Arm, QueryFailed, Result, Tool, format_rows
+from src.arms.llm import FakeLLM, Step, call_tool, stopped_at_the_limit
 from src.config import LLMConfig, load_config
 
 CONFIG = load_config().llm
@@ -17,11 +18,11 @@ class FakeDatabase:
     def __init__(self) -> None:
         self.queries: list[str] = []
 
-    def run(self, arguments: dict[str, Any]) -> str:
+    def run(self, arguments: dict[str, Any]) -> Result:
         self.queries.append(arguments["query"])
         if arguments["query"] == "bad":
             raise QueryFailed('relation "bad" does not exist')
-        return "rows of " + str(arguments["query"])
+        return Result("rows of " + arguments["query"], cut=arguments["query"] == "long", length=99)
 
 
 def make(*steps: Step, config: LLMConfig = CONFIG) -> tuple[Arm, FakeLLM, FakeDatabase]:
@@ -109,3 +110,60 @@ def test_a_badly_formed_answer_can_be_corrected(broken: dict[str, Any]) -> None:
 def test_plain_text_is_kept_as_the_answer() -> None:
     arm, _, _ = make(lambda request: [{"type": "text", "text": "It is 12."}])
     assert arm.answer("Which one?").answer == ["It is 12."]
+
+
+@pytest.mark.parametrize(
+    "unfinished",
+    [
+        [{"type": "thinking", "thinking": "Hmm", "signature": ""}],
+        [{"type": "text", "text": "It is 1"}],
+        [{"type": "tool_use", "id": "1", "name": "query", "input": {}}],
+    ],
+)
+def test_a_reply_that_hit_the_token_limit_is_recorded_and_not_used(
+    unfinished: list[dict[str, Any]],
+) -> None:
+    arm, _, database = make(query("a"), stopped_at_the_limit(unfinished))
+    answer = arm.answer("Which one?")
+    assert answer.reply_cut_off
+    assert answer.answer == [] and not answer.abstained
+    assert database.queries == ["a"]
+    assert answer.tokens.output > 0
+
+
+def test_a_normal_answer_is_not_marked_as_cut_off() -> None:
+    arm, _, _ = make(call_tool("answer", GOOD))
+    assert not arm.answer("Which one?").reply_cut_off
+
+
+def test_each_call_records_if_its_result_was_cut_and_the_original_length() -> None:
+    arm, _, _ = make(query("long"), query("a"), query("bad"), call_tool("answer", GOOD))
+    calls = arm.answer("Which one?").calls
+    assert [(c.result_cut, c.original_length) for c in calls[:2]] == [(True, 99), (False, 99)]
+    assert not calls[2].result_cut and calls[2].original_length == len(calls[2].result)
+
+
+def test_the_original_length_counts_the_rows_that_were_cut() -> None:
+    rows = [["aaaa"], ["bbbb"], ["cccc"]]  # 5, then 9 for each row
+    whole, cut = format_rows(["x"], rows, 32), format_rows(["x"], rows, 31)
+    assert (whole.cut, whole.length) == (False, 32)
+    assert (cut.cut, cut.length) == (True, 32)
+    assert "cccc" in whole.text and "bbbb" in cut.text and "cccc" not in cut.text
+
+
+def test_writing_out_the_rows_does_not_count_as_database_time() -> None:
+    class Slow:
+        def __str__(self) -> str:
+            time.sleep(0.05)
+            return "slow"
+
+    tool = Tool("query", "", {}, lambda arguments: format_rows(["x"], [[Slow()]] * 4, 1_000))
+    llm = FakeLLM([query("a"), call_tool("answer", GOOD)])
+    answer = Arm("test", "", [tool], llm, CONFIG).answer("Which one?")
+    assert answer.total_ms > 200
+    assert answer.db_ms < 50
+
+
+def test_the_original_length_of_one_long_row_is_its_full_length() -> None:
+    result = format_rows(["x"], [["a" * 100]], 50)
+    assert (result.cut, result.length) == (True, 5 + 1 + 104)

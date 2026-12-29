@@ -75,7 +75,7 @@ class LLMConfig:
 
     arm_model: str
     effort: str
-    max_output_tokens: int  # per reply
+    max_output_tokens: int  # per reply, thinking included
     max_tool_calls: int  # per question
     max_result_characters: int  # per tool call
     answer_prompt: str

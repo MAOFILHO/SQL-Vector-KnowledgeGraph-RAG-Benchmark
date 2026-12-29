@@ -12,5 +12,7 @@
 - [ ] Each arm's score has a 95% bootstrap interval with a fixed random seed
 - [ ] Accuracy by hop depth is shown as descriptive only, with no p-values or winner
 - [ ] The table includes wrong-but-confident, abstained, time, tokens, cost and build effort
+- [ ] It reports how often each arm had a query result cut at 12,000 characters, by question type
+- [ ] It reports attempts where a reply hit the output token limit (`reply_cut_off`) separately for each arm, never as ordinary wrong answers
 - [ ] Running it twice gives identical numbers with no LLM calls (tested)
 - [ ] The frozen prompts are not changed

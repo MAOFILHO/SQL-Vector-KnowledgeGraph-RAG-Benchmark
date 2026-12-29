@@ -29,6 +29,7 @@ class Reply:
     input_tokens: int
     output_tokens: int
     model: str  # the model that really answered
+    stop_reason: str  # "max_tokens" if the reply was cut off at the limit
 
 
 class LLM(Protocol):
@@ -46,10 +47,22 @@ class FakeLLM:
         self.requests: list[Request] = []
 
     def reply(self, request: Request) -> Reply:
-        content = self._steps[len(self.requests)](request)
+        step = self._steps[len(self.requests)]
+        content = step(request)
+        stop = "max_tokens" if isinstance(step, stopped_at_the_limit) else "end_turn"
         self.requests.append(request)
         sent = json.dumps([request.system, request.messages, request.tools])
-        return Reply(content, len(sent) // 4, len(json.dumps(content)) // 4, "fake")
+        return Reply(content, len(sent) // 4, len(json.dumps(content)) // 4, "fake", stop)
+
+
+@dataclass(frozen=True)
+class stopped_at_the_limit:
+    """A fake step whose reply ended early, at the token limit."""
+
+    content: list[Block]
+
+    def __call__(self, request: Request) -> list[Block]:
+        return self.content
 
 
 def call_tool(name: str, arguments: dict[str, Any]) -> Step:

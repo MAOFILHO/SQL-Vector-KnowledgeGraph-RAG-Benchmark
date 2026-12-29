@@ -17,10 +17,14 @@
 
 - 2026-12-29: Done. `make ask` runs the example. Notes for later tickets:
   - The example asks about the insider John W. Rogers Jr. (owner CIK 938885). Do not use that insider in a development or test question.
-  - There is no real LLM client yet. Ticket 06 adds it with the spend tracking, behind the `LLM` interface in `src/arms/llm.py`. It should also report when a reply was cut off by `max_output_tokens`.
+  - There is no real LLM client yet. Ticket 06 adds it with the spend tracking, behind the `LLM` interface in `src/arms/llm.py`. It must pass on the stop reason of each reply, so that `reply_cut_off` works.
   - `src/arms/arm.py` holds what all arms share (call limit, error handling, answer format). A new arm adds only a schema text and its tools. The evidence ID formats are in the schema text of `src/arms/sql.py`, and are the passage IDs of the vector store. Ticket 05 should share that text between the arms.
   - `answer` is a list: CIKs for companies, owner CIKs for insiders, the steps of a path, or one number or text.
-  - Our own additions, the same for every arm: a query result is cut at 12,000 characters, and `effort` is `low`. Both are in `config.yaml` and can be tuned in ticket 15. We have not checked that the model accepts `low`.
+  - Our own additions, the same for every arm: a query result is cut at 12,000 characters (in `config.yaml`).
   - A badly formed final answer can be corrected only while replies are left (4 per question).
   - A saved attempt is found by question, arm and run number, not by prompt. After a prompt change, ticket 15 must use a new file, or old answers are reused.
   - SQL from the LLM cannot change the time limit for later queries, and SQL that breaks the connection only counts as a failed call (both tested).
+- 2026-12-29: Three changes asked for by the owner:
+  - Effort is `medium` for all arms, the default of Haiku 5.5. At `low` it may skip searches or stop early.
+  - `max_output_tokens` is 16,000, for thinking and the answer together. A reply that still hits it ends the attempt, which is saved with `reply_cut_off` and no answer. Nothing from the unfinished reply is used. Tickets 17 and 21 report these separately.
+  - Each saved call has `result_cut` and `original_length` (characters). To measure this, every row is read, also after the cut. So a query whose full result takes longer than 30 seconds now fails with a time-limit error. Writing out the rows is not counted as database time.

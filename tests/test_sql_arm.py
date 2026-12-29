@@ -1,5 +1,6 @@
 """The sql arm and `make ask`, on a real database with a fake LLM. Needs `make up`."""
 
+import re
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -95,17 +96,28 @@ def test_a_query_over_the_time_limit_fails_and_the_arm_goes_on(loaded: Config) -
     assert "7" in calls[1].result
 
 
-def test_a_long_result_is_cut_and_says_so(loaded: Config) -> None:
-    many, wide = run(
+def test_a_long_result_is_cut_and_its_original_length_is_saved(loaded: Config) -> None:
+    many, wide, short = run(
         loaded,
-        "SELECT * FROM insider_links a, insider_links b",
+        "SELECT * FROM insider_links",
         "SELECT string_agg(text, ' ') FROM chunks WHERE company_cik = 936468",
+        "SELECT sum(length(text) + 1) - 1 FROM chunks WHERE company_cik = 936468",
     ).calls
     limit = loaded.llm.max_result_characters
     assert all(limit * 0.9 < len(call.result) < limit + 500 for call in (many, wide))
     assert "more rows" in many.result
     assert "Lockheed Martin" in wide.result and "row was too long" in wide.result
-    assert many.ms < 5_000
+    assert [call.result_cut for call in (many, wide, short)] == [True, True, False]
+    assert many.original_length > 76_260 * 50
+    # JSON adds the column name, quotes, and a backslash before some characters.
+    characters = int(re.findall(r"\d+", short.result)[0])
+    assert characters < wide.original_length < characters * 1.1
+
+
+def test_a_result_that_never_ends_stops_at_the_time_limit(loaded: Config) -> None:
+    quick = replace(loaded, postgres=replace(loaded.postgres, arms_timeout_seconds=1))
+    [call] = run(quick, "SELECT * FROM insider_links a, insider_links b").calls
+    assert call.failed and "statement timeout" in call.result and call.ms < 5_000
 
 
 @pytest.mark.parametrize(

@@ -4,10 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from src.arms.arm import Answer, Tokens
+from src.arms.arm import Answer, Tokens, ToolCall
 from src.attempts import Attempts, Question, run_attempts
 from src.score.correct import is_correct
 
+CALL = ToolCall("query", {"query": "a"}, "rows", True, 20_000, False, 1.5)
 QUESTIONS = [Question("q1", "One?", ["1"]), Question("q2", "Two?", ["2"])]
 
 
@@ -22,7 +23,7 @@ class CountingArm:
         if len(self.asked) == self._stop_after:
             raise ConnectionError("stopped")
         self.asked.append(question)
-        return Answer(["1"], ["company:1"], False, Tokens(10, 5), 1.5, 2.5, "fake", [])
+        return Answer(["1"], ["company:1"], False, Tokens(10, 5), 1.5, 2.5, "fake", False, [CALL])
 
 
 def test_every_attempt_is_saved_with_its_score(tmp_path: Path) -> None:
@@ -58,7 +59,7 @@ def test_a_line_cut_off_by_a_crash_is_asked_again(tmp_path: Path) -> None:
 
 
 def answer(given: list[str], abstained: bool = False) -> Answer:
-    return Answer(given, [], abstained, Tokens(1, 1), 1, 1, "fake", [])
+    return Answer(given, [], abstained, Tokens(1, 1), 1, 1, "fake", False, [])
 
 
 @pytest.mark.parametrize(

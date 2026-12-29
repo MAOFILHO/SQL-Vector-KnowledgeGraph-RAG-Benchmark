@@ -87,7 +87,7 @@ questions + gold answers -> runner -> saved answers -> scorer -> report
 | Ports | Set in `config.yaml`. Default: Postgres 5434, Neo4j 7474 and 7687. Never 5432 or 5433 | Another project on this machine uses 5432 and 5433 |
 | Graph | Neo4j Community in Docker, exact version pinned at setup | The earlier test could not include Neo4j; this closes that gap |
 | Embeddings | `all-MiniLM-L6-v2`, included in the dataset repo | Runs locally, no API cost |
-| LLM for all arms | Claude Haiku 5.5 (`claude-haiku-5-5`), set as `arm_model` in `config.yaml`. Normal API calls, never batch, because we measure latency. Same effort setting for every arm; temperature 0 only if the model accepts it | The engine must be the only variable |
+| LLM for all arms | Claude Haiku 5.5 (`claude-haiku-5-5`), set as `arm_model` in `config.yaml`. Normal API calls, never batch, because we measure latency. Effort `medium` for every arm, which is the default of the model: at `low` it may skip searches or stop early. At most 16,000 output tokens per reply (`max_output_tokens`), because thinking counts toward that limit too. Temperature 0 only if the model accepts it | The engine must be the only variable |
 | LLM judge | Claude Sonnet 5.6 (`claude-sonnet-5-6`), set separately as `judge_model` in `config.yaml`. Always through the Message Batches API | A stronger model than the one it judges; batch calls cost 50% less |
 | API key | Read `BENCH_ANTHROPIC_API_KEY` from `.env` (gitignored) and pass it to the client explicitly. If it is missing, stop with an error | Never read, set or fall back to `ANTHROPIC_API_KEY`: that would change how Claude Code is billed |
 
@@ -98,7 +98,7 @@ questions + gold answers -> runner -> saved answers -> scorer -> report
    - `vector`: text chunks, plus each structured row written as one plain sentence, then embedded.
    - `kg`: nodes and links, plus chunk text with a Neo4j full-text index. No vector index.
 2. **Same chunks.** All arms use identical chunk text and chunk IDs.
-3. **Same effort.** Each arm gets the same answer prompt, a schema description of similar length, and at most 3 tool calls per question.
+3. **Same effort.** Each arm gets the same answer prompt, a schema description of similar length, at most 3 tool calls per question, and the same 12,000-character limit on each query result. A longer result is cut, and the LLM is told so. Every attempt records, for each call, whether the result was cut and its original length.
 4. **Same tuning.** Tune only on the 24 development questions. Until the freeze, tuning work must not open, print or search `questions/test.jsonl`, its gold answers, or the test rows of `questions.csv`. A test fails if the tuning command loads the test file. Freeze all prompts, including the router's, before the test questions run. Record the git commit of the freeze. If development scores are poor, ask the owner before the freeze about moving all arms to Claude Sonnet 5.6.
 5. **Same repair policy.** A failed query returns its error text to the LLM and uses one of the 3 calls.
 6. **Read-only access.** The Postgres user for the arms cannot write. Neo4j is set to read-only after loading with `server.databases.read_only`, and a test confirms that a write fails. Each query has a 30-second limit.
@@ -146,6 +146,8 @@ Use these three as unit tests for the gold-answer code. Do not use them as test 
 | Correct | Exact match for IDs, numbers and sets; path check for paths; LLM judge only for types 4 and 5; code scores all other types |
 | Wrong but confident | Gave a wrong answer instead of abstaining. Reported separately because it harms users most |
 | Abstained | Said "not in the data" when an answer exists |
+| Reply cut off | A reply hit the output token limit, so there is no final answer. The question is not solved, but the attempt is marked and reported separately, never as an ordinary wrong answer |
+| Result cut | How often a query result was longer than 12,000 characters, per arm and question type |
 | Time | Total time, and database time alone |
 | Cost | Input and output tokens per question |
 | Build effort | Load time and storage per arm |
@@ -228,7 +230,7 @@ Each milestone works end to end before the next one starts, with one exception: 
 
 - Prices per million tokens, checked on 2026-12-28: Haiku 5.5 $0.10 input and $0.50 output (prompts up to 100,000 tokens; longer prompts cost 5 times as much); Sonnet 5.6 batch $1 input and $5 output (normal price $2 and $10).
 - Assumptions: 3,915 input and 435 output tokens per attempt (4,350 in total, from a similar published study; the 90/10 split is a guess); 2,000 input and 500 output tokens per judge call; 10 tuning passes.
-- Main risk: thinking tokens are billed as output. If every output were 4 times as long, the total would be about $9.90, just under the limit.
+- Main risk: thinking tokens are billed as output, and the arms run at `medium` effort. The 435 output tokens were not measured at that effort, so replace them after the first 10 paid calls. If every output were 4 times as long, the total would be about $9.90, just under the limit.
 - With Sonnet 5.6 for all arms, the same plan costs about $35, which is over the limit. Moving to Sonnet needs a higher limit or a smaller plan, approved by the owner.
 - Test the code with fake LLM responses. Make paid calls only for tuning, the test run and the judge.
 - `make estimate` prints the expected cost at the current model price. Show it to the owner at each cost approval in section 8.
@@ -253,7 +255,7 @@ data/          downloaded, gitignored
 references/    cloned repos and earlier scripts, gitignored
 ```
 
-Every arm has one function: `answer(question) -> {answer, evidence_ids, abstained, tokens, db_ms, total_ms}`.
+Every arm has one function: `answer(question) -> {answer, evidence_ids, abstained, tokens, db_ms, total_ms}`. The answer also holds `model`, `reply_cut_off` and `calls`: each tool call with its result, `result_cut`, `original_length` and time.
 
 ## 11. How to use the reference repos
 

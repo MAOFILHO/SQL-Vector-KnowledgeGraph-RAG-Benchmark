@@ -7,7 +7,7 @@ from typing import Any, cast
 
 import psycopg
 
-from src.arms.arm import Arm, QueryFailed, Tool, format_rows
+from src.arms.arm import Arm, QueryFailed, Result, Tool, format_rows
 from src.arms.llm import LLM
 from src.config import Config
 from src.load.postgres import Connection, connect_arms
@@ -71,14 +71,14 @@ class _Database:
     def close(self) -> None:
         self._connection.close()
 
-    def run(self, arguments: dict[str, Any]) -> str:
+    def run(self, arguments: dict[str, Any]) -> Result:
         query = arguments.get("query")
         if not isinstance(query, str):
             raise QueryFailed("The tool needs a `query` with the SQL text.")
         cursor = self._connection.cursor()
-        # stream() accepts only one statement, and lets us stop reading a very long result.
+        # stream() accepts only one statement, and never holds a very long result in memory.
         statement = query.encode(errors="replace")
-        rows = cast(Generator[tuple[Any, ...]], cursor.stream(statement))
+        rows = cast(Generator[tuple[Any, ...]], cursor.stream(statement, size=1000))
         try:
             first = list(islice(rows, 1))  # the column names are known once a row arrives
             columns = [column.name for column in cursor.description or []]

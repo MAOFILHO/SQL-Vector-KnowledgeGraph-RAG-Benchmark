@@ -15,6 +15,7 @@ def test_project_config_uses_the_spec_ports_and_time_limits() -> None:
 def test_project_config_uses_the_spec_model_and_call_limit() -> None:
     llm = load_config().llm
     assert (llm.arm_model, llm.max_tool_calls) == ("claude-haiku-5-5", 3)
+    assert (llm.effort, llm.max_result_characters) == ("medium", 12_000)
     assert "at most 3 tool calls" in llm.answer_prompt
 
 
