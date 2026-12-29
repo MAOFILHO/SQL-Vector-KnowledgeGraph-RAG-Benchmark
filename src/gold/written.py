@@ -32,6 +32,8 @@ BANNED = re.compile(
     r"jurisdiction|url|board hop)s?\b|\w_\w",
     re.I,
 )
+OPENING = "In this dataset, "
+CLOSEST_SAVED = 3
 COPIED_WORDS = 4  # this many words in a row, the same as in the company's text, is a copy
 AROUND_MATCH = 120  # characters shown on each side
 
@@ -56,12 +58,16 @@ class Sources:
 
     def __init__(self, facts: Facts) -> None:
         self.rows = [Place(s.passage_id, s.text) for s in sentences(facts)]
-        self.chunks = [Place(c.chunk_id, _body(c)) for c in facts.chunks]
+        self.chunks = [Place(c.chunk_id, body(c)) for c in facts.chunks]
+        self._text_of = {chunk.where: chunk.text for chunk in self.chunks}
         self.chunks_of: dict[int, list[Chunk]] = defaultdict(list)
         for chunk in facts.chunks:
             self.chunks_of[chunk.company_cik].append(chunk)
         self._firms = FirmNames({c.cik: c.name for c in facts.companies})
         self._insiders = InsiderNames({i.owner_cik: i.name for i in facts.insiders})
+
+    def holds(self, chunk_id: str, passage: str) -> bool:
+        return self._text_of.get(chunk_id) == passage
 
     def is_clear(self, row: Row) -> bool:
         """The name in the question means this one company or insider only."""
@@ -85,7 +91,7 @@ def complete(row: Row, sources: Sources) -> Row:
     return {"owner_review": WAITING} | row | fixed | found
 
 
-def _body(chunk: Chunk) -> str:
+def body(chunk: Chunk) -> str:
     """Without the line that says where the chunk is from."""
     return chunk.text.split("\n", 1)[1]
 
@@ -95,7 +101,7 @@ def _find(passage: str, row: Row, sources: Sources) -> Row:
     found = [
         (chunk.chunk_id, match[0])
         for chunk in sources.chunks_of[row["company"]]
-        if (match := pattern.search(_body(chunk)))
+        if (match := pattern.search(body(chunk)))
     ]
     if not found or not passage.strip():
         raise ValueError(f"{row['question_id']}: a passage is not in one chunk of the 10-K text.")
@@ -169,7 +175,7 @@ def _about(row: Row) -> tuple[str, int]:
 
 def _broken(row: Row, sources: Sources) -> Iterable[str]:
     text = row["text"]
-    if not (text.startswith("In this dataset, ") and text.endswith("?")):
+    if not (text.startswith(OPENING) and text.endswith("?")):
         yield "must start with 'In this dataset, ' and end with a question mark"
     if BANNED.search(text):
         yield "has a banned word"
@@ -189,13 +195,25 @@ def _broken(row: Row, sources: Sources) -> Iterable[str]:
             yield "has no keyword"
         if not row["why_no_answer"].strip():
             yield "does not say why there is no answer"
+        yield from _closest_problems(row, sources)
+
+
+def _closest_problems(row: Row, sources: Sources) -> Iterable[str]:
+    """The passages were found by src/gold/closest.py, and a person decided about them."""
+    passages = row.get("closest_passages", [])
+    if len(passages) != CLOSEST_SAVED or row.get("closest_question") != row["text"]:
+        yield "its closest passages must be found again with src.gold.closest"
+    elif not all(sources.holds(p["chunk_ids"][0], p["passage"]) for p in passages):
+        yield "a closest passage is not in the 10-K text"
+    if not row.get("closest_verdict", "").strip():
+        yield "has no verdict on its closest passages"
 
 
 def _copies(row: Row, sources: Sources) -> bool:
     # The name is not a copied phrase, so the question is checked on each side of it.
-    parts = row["text"].removeprefix("In this dataset, ").split(row["called"])
+    parts = row["text"].removeprefix(OPENING).split(row["called"])
     phrases = set().union(*(_runs(part) for part in parts))
-    return any(phrases & _runs(_body(c)) for c in sources.chunks_of[row["company"]])
+    return any(phrases & _runs(body(c)) for c in sources.chunks_of[row["company"]])
 
 
 def _runs(text: str) -> set[tuple[str, ...]]:

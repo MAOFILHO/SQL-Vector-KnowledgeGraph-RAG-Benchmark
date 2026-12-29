@@ -27,6 +27,9 @@ COLUMNS = {
     "places_searched": "searched",
     "matches_found": "matches",
     "why_no_answer": "why_no_answer",
+    "closest_passages_searched": "closest_searched",
+    "closest_passages": "closest_passages",
+    "closest_passages_verdict": "closest_verdict",
 }
 SPLITS = ("dev", "test")
 

@@ -60,6 +60,13 @@ ABSENT: Row = {
     "called": "Acme",
     "keywords": ["solar"],
     "why_no_answer": "No number is given.",
+    "closest_question": "In this dataset, how many solar panels does Acme own?",
+    "closest_passages": [
+        {"chunk_ids": ["a:1:0002"], "passage": "Our roofs have solar panels."},
+        {"chunk_ids": ["b:1:0001"], "passage": "We buy solar panels from Acme."},
+        {"chunk_ids": ["b:1:0002"], "passage": "Our own solar farm is small."},
+    ],
+    "closest_verdict": "None gives a number.",
 }
 
 
@@ -131,6 +138,14 @@ def test_other_types_stay_as_they_are(acme: Sources) -> None:
         (MEANING, {"passages": []}, "passage"),
         (ABSENT, {"keywords": []}, "keyword"),
         (ABSENT, {"why_no_answer": ""}, "why"),
+        (ABSENT, {"closest_verdict": ""}, "verdict"),
+        (ABSENT, {"closest_passages": []}, "found again"),
+        (ABSENT, {"text": "In this dataset, how many roofs does Acme own?"}, "found again"),
+        (
+            ABSENT,
+            {"closest_passages": [{"chunk_ids": ["a:1:0002"], "passage": "No."}] * 3},
+            "not in the 10-K text",
+        ),
         (MEANING, {"company": 2}, "one record"),
     ],
 )
