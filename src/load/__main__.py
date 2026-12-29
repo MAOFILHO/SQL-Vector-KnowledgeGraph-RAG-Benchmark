@@ -3,23 +3,31 @@
 import sys
 
 import psycopg
+from neo4j.exceptions import DriverError, Neo4jError
 
 from src.config import load_config
+from src.containers import ContainerError
+from src.load.counts import CountMismatch
 from src.load.dataset import DatasetError, ensure_dataset
+from src.load.neo4j import load_neo4j
 from src.load.normalise import normalise
-from src.load.postgres import CountMismatch, load_postgres
+from src.load.postgres import load_postgres
 
 
 def main() -> None:
     config = load_config()
     expected = config.dataset.expected_counts
     facts = normalise(ensure_dataset(config.dataset))
-    counts = load_postgres(facts, config.postgres, expected)
+    counts = {
+        "Postgres": load_postgres(facts, config.postgres, expected),
+        "Neo4j": load_neo4j(facts, config.neo4j, expected),
+    }
 
-    print(f"{'Postgres':<30}{'loaded':>10}{'expected':>10}")
-    for name, count in counts.items():
-        print(f"{name:<30}{count:>10,}{expected[name]:>10,}")
-    print("All counts match.")
+    print(f"{'':<30}" + "".join(f"{title:>10}" for title in [*counts, "expected"]))
+    for name, count in expected.items():
+        loaded = "".join(f"{engine[name]:>10,}" for engine in counts.values())
+        print(f"{name:<30}{loaded}{count:>10,}")
+    print("All counts match. Neo4j is read-only.")
 
 
 if __name__ == "__main__":
@@ -27,5 +35,7 @@ if __name__ == "__main__":
         main()
     except psycopg.OperationalError as error:
         sys.exit(f"Could not use Postgres. Is it running? Try `make up`.\n{error}")
+    except (DriverError, Neo4jError, ContainerError) as error:
+        sys.exit(f"Could not load Neo4j. Is it running? Try `make up`.\n{error}")
     except (psycopg.Error, CountMismatch, DatasetError, FileNotFoundError, ValueError) as error:
         sys.exit(f"Load failed. {error}")

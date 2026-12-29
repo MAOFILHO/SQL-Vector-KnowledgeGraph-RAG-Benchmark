@@ -7,22 +7,15 @@ from typing import Any
 import psycopg
 import pytest
 
-from src.config import ROOT, PostgresConfig, load_config
-from src.load.normalise import Facts, normalise
-from src.load.postgres import CountMismatch, connect_admin, connect_arms, load_postgres, set_up_arms_user
+from src.config import PostgresConfig, load_config
+from src.load.counts import CountMismatch
+from src.load.normalise import Facts
+from src.load.postgres import connect_admin, connect_arms, load_postgres, set_up_arms_user
 
 CONFIG = load_config()
 EXPECTED = CONFIG.dataset.expected_counts
 TEST_DB = replace(CONFIG.postgres, database="benchmark_test")
 TABLES = ["companies", "insiders", "filings", "insider_links", "subsidiaries"]
-
-
-@pytest.fixture(scope="module")
-def facts() -> Facts:
-    staging = CONFIG.dataset.path / "data/staging"
-    if not staging.exists():
-        pytest.fail(f"No dataset in {staging.relative_to(ROOT)}. Run `make load` first.")
-    return normalise(staging)
 
 
 @pytest.fixture(scope="module")
@@ -80,7 +73,7 @@ def test_wrong_counts_fail_clearly_and_keep_the_earlier_data(
 ) -> None:
     before = contents(loaded)
     short = replace(facts, filings=facts.filings[:-1])
-    with pytest.raises(CountMismatch, match=r"filings: loaded 5,731, expected 5,732"):
+    with pytest.raises(CountMismatch, match=r"(?s)Postgres.*filings: loaded 5,731, expected 5,732"):
         load_postgres(short, loaded, EXPECTED)
     assert contents(loaded) == before
 

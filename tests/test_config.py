@@ -5,13 +5,17 @@ import pytest
 from src.config import CONFIG_PATH, load_config
 
 
-def test_project_config_uses_the_spec_port() -> None:
-    assert load_config().postgres.port == 5434
+def test_project_config_uses_the_spec_ports_and_time_limits() -> None:
+    config = load_config()
+    assert config.postgres.port == 5434
+    assert (config.neo4j.http_port, config.neo4j.bolt_port) == (7474, 7687)
+    assert config.postgres.arms_timeout_seconds == config.neo4j.arms_timeout_seconds == 30
 
 
 @pytest.mark.parametrize("port", [5432, 5433])
-def test_ports_of_the_other_project_are_refused(tmp_path: Path, port: int) -> None:
+@pytest.mark.parametrize("setting", ["port: 5434", "http_port: 7474", "bolt_port: 7687"])
+def test_ports_of_the_other_project_are_refused(tmp_path: Path, setting: str, port: int) -> None:
     changed = tmp_path / "config.yaml"
-    changed.write_text(CONFIG_PATH.read_text().replace("port: 5434", f"port: {port}"))
+    changed.write_text(CONFIG_PATH.read_text().replace(setting, f"{setting.split(':')[0]}: {port}"))
     with pytest.raises(ValueError, match=str(port)):
         load_config(changed)

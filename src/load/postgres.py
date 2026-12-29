@@ -8,6 +8,7 @@ import psycopg
 from psycopg import sql
 
 from src.config import PostgresConfig
+from src.load.counts import check_counts
 from src.load.normalise import Facts
 
 Connection = psycopg.Connection[tuple[Any, ...]]
@@ -85,10 +86,6 @@ COUNTS = {
 }
 
 
-class CountMismatch(Exception):
-    pass
-
-
 def connect_admin(config: PostgresConfig, autocommit: bool = False) -> Connection:
     return _connect(config, config.admin_user, config.admin_password, autocommit=autocommit)
 
@@ -113,7 +110,7 @@ def load_postgres(
             _copy(admin, table.name, getattr(facts, table.name))
         admin.execute(INDEXES)
         counts = {name: _count(admin, query) for name, query in COUNTS.items()}
-        _check(counts, expected)
+        check_counts("Postgres", counts, expected)
         set_up_arms_user(admin, config)
     return counts
 
@@ -147,23 +144,6 @@ def _count(admin: Connection, query: str) -> int:
     row = admin.execute(query.encode()).fetchone()
     assert row is not None
     return int(row[0])
-
-
-def _check(counts: dict[str, int], expected: dict[str, int]) -> None:
-    if counts.keys() != expected.keys():
-        raise CountMismatch(
-            f"config.yaml must list an expected count for each of: {', '.join(counts)}"
-        )
-    wrong = [
-        f"{name}: loaded {count:,}, expected {expected[name]:,}"
-        for name, count in counts.items()
-        if count != expected[name]
-    ]
-    if wrong:
-        raise CountMismatch(
-            "The loaded counts do not match the expected ones. Nothing was changed.\n  "
-            + "\n  ".join(wrong)
-        )
 
 
 def set_up_arms_user(admin: Connection, config: PostgresConfig) -> None:

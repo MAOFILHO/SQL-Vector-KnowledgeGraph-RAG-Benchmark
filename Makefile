@@ -9,8 +9,8 @@ down: ## Stop the databases. The loaded data is kept
 load: ## Download the dataset if needed, load it and check the counts
 	uv run python -m src.load
 
-test: up ## Run all tests
-	uv run pytest
+test: up ## Run all tests. Test files run side by side, three at a time
+	uv run pytest -n 3 --dist loadfile
 
 typecheck:
 	uv run mypy

@@ -1,5 +1,4 @@
-# Run through `make up`, which fills in the values from config.yaml.
-name: sql-vector-kg-benchmark
+# Run through `make up`, which fills in the project name and the values from config.yaml.
 
 services:
   postgres:
@@ -19,5 +18,29 @@ services:
       timeout: 3s
       retries: 30
 
+  neo4j:
+    image: neo4j:2026.11.0-community
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:?use make up}/${NEO4J_PASSWORD:?use make up}
+      # Changing either of these two needs a restart in Community. See src/containers.py.
+      NEO4J_server_databases_read__only: ${NEO4J_READ_ONLY_DATABASES?use make up}
+      NEO4J_db_transaction_timeout: ${NEO4J_TIMEOUT:?use make up}
+      # Fixed, so that both databases fit in the 8 GB given to Colima.
+      NEO4J_server_memory_heap_initial__size: 1g
+      NEO4J_server_memory_heap_max__size: 1g
+      NEO4J_server_memory_pagecache_size: 512m
+    ports:
+      - "127.0.0.1:${NEO4J_HTTP_PORT:?use make up}:7474"
+      - "127.0.0.1:${NEO4J_BOLT_PORT:?use make up}:7687"
+    volumes:
+      - neo4j:/data
+    stop_grace_period: 1m # time to write everything to disk
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:7474"]
+      interval: 1s
+      timeout: 3s
+      retries: 90
+
 volumes:
+  neo4j:
   postgres:

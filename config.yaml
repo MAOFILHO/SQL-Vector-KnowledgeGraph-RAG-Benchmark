@@ -1,4 +1,4 @@
-# The database listens on this machine only (127.0.0.1), so these passwords are
+# The databases listen on this machine only (127.0.0.1), so these passwords are
 # not secrets. API keys never go here; they belong in .env.
 postgres:
   port: 5434 # never 5432 or 5433: another project uses them
@@ -7,6 +7,13 @@ postgres:
   admin_password: benchmark_admin
   arms_user: benchmark_arms # what the arms use; cannot write
   arms_password: benchmark_arms
+  arms_timeout_seconds: 30
+
+neo4j:
+  http_port: 7474 # the browser page
+  bolt_port: 7687 # what the code connects to
+  user: neo4j # Community has one user; the arms get read access only
+  password: benchmark_admin
   arms_timeout_seconds: 30
 
 dataset:
