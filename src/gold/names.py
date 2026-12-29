@@ -72,7 +72,11 @@ class FirmNames:
 
     def of(self, key: int) -> str | None:
         name = everyday_firm(self._names[key] or "")
-        return name if name and self._phrases.only(key, name) else None
+        return name if name and self.is_clear(key, name) else None
+
+    def is_clear(self, key: int, name: str) -> bool:
+        """True if this name, as a person would write it, is part of this one stored name only."""
+        return self._phrases.only(key, name)
 
 
 def everyday_firm(stored: str) -> str:

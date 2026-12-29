@@ -4,11 +4,21 @@
 
 **Blocked by:** 07 (Lookup, totals and multi-hop questions with gold answers)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Each meaning question has a proposed answer and the exact chunk IDs that support it, and is marked as waiting for owner review
-- [ ] Each no-answer question lists the keywords searched in the tables and the 10-K text, and every match found
-- [ ] No question is about auditors or jurisdiction
-- [ ] Wording follows the rules in SPEC section 5
-- [ ] `questions.csv` shows the evidence and matches, so the owner can review without opening other files
-- [ ] No arm runs and no paid call is made
+- [x] Each meaning question has a proposed answer and the exact chunk IDs that support it, and is marked as waiting for owner review
+- [x] Each no-answer question lists the keywords searched in the tables and the 10-K text, and every match found
+- [x] No question is about auditors or jurisdiction
+- [x] Wording follows the rules in SPEC section 5
+- [x] `questions.csv` shows the evidence and matches, so the owner can review without opening other files
+- [x] No arm runs and no paid call is made
+
+## Comments
+
+- 2026-12-29: Done. No arm ran and no paid call was made. Notes for later tickets:
+  - **Where they are kept:** the hand-written questions live only in `questions/dev.jsonl` and `questions/test.jsonl`. `make questions` keeps them, checks them again and writes `questions.csv`. If a rule is broken it saves nothing and names the question ID only, never its text.
+  - **Ticket 10:** `questions.csv` shows the exact passage and its chunk IDs, or the search words, the places searched, every match and why no match is an answer. To correct a question, edit its row in the `.jsonl` file and run `make questions`. To approve it, change `owner_review` in that row; the value is kept.
+  - **What a search covers:** every table row and 10-K chunk about the company or person, and every other row and chunk that names it. It finds words that start with a search word. It cannot find an answer in quite different words, so the owner's look still matters.
+  - Each company or person is in only one of these 48 questions. No question shares four words in a row with the 10-K text of its company, apart from the company's name.
+  - **Tickets 13 and 14:** `gold` is empty for both types. For meaning questions the approved answer is in `gold_in_words` and the supporting chunks are in `evidence`. For no-answer questions only an abstention is correct.
+  - **Ticket 09:** `save_questions` keeps rows of any other type, and `complete` in `src/gold/written.py` leaves them as they are.

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from src.config import ROOT
-from src.gold.files import save_questions
+from src.gold.files import save_questions, written_by_hand
 from src.gold.names import FirmNames
 from src.gold.network import Network
 from src.gold.questions import (
@@ -24,6 +24,7 @@ from src.gold.questions import (
     write_questions,
 )
 from src.gold.records import Records, clear_names
+from src.gold.written import BANNED
 from src.load.normalise import Facts
 
 OTHER_SEED = 1
@@ -65,14 +66,9 @@ def test_the_same_seed_gives_the_same_questions(records: Records, split: Split) 
 
 
 def test_wording(questions: list[GoldQuestion]) -> None:
-    banned = re.compile(
-        r"\b(sql|postgres|neo4j|cypher|vector|graph|table|column|node|edge|database|auditor|"
-        r"jurisdiction|url|board hops?)\b|\w_\w",
-        re.I,
-    )
     for q in questions:
         assert q.text.startswith("In this dataset, ")
-        assert not banned.search(q.text), q.text
+        assert not BANNED.search(q.text), q.text
         # Stored forms: "SKYWORKS SOLUTIONS, INC." and "/DE/". Only a shared name keeps its own.
         if "an insider named" not in q.text:
             stored = r"[A-Z]{4,} [A-Z]{2,}|\b(Inc|INC|CORP|LLC|Ltd)\b|/"
@@ -128,7 +124,7 @@ def test_saving_keeps_the_questions_of_other_types(tmp_path: Path, split: Split)
     other = {"question_id": "dev-meaning-01", "type": "meaning", "text": "Why?", "gold": ["é"]}
     (tmp_path / "dev.jsonl").write_text(json.dumps(other) + "\n", encoding="utf-8")
     for _ in range(2):
-        save_questions(tmp_path, development, test)
+        save_questions(tmp_path, development, test, written_by_hand(tmp_path))
     saved = [json.loads(line) for line in (tmp_path / "dev.jsonl").read_text("utf-8").splitlines()]
     assert len(saved) == len(development) + 1
     assert saved[-1] == other
