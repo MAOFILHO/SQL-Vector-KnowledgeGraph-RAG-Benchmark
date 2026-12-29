@@ -60,6 +60,21 @@ def test_chunks_can_be_searched_by_word_but_not_by_vector(loaded: Neo4jConfig) -
     assert "VECTOR" not in types
 
 
+def test_corrected_roles_are_loaded_and_web_addresses_are_not(loaded: Neo4jConfig) -> None:
+    [joined] = rows(
+        loaded,
+        """MATCH ()-[l:INSIDER_OF {relationship: 'DirectorOther'}]->()
+           RETURN count(l), count(CASE WHEN l.is_director AND l.is_other THEN 1 END)""",
+    )
+    assert joined == [238, 238]
+    [[addresses]] = rows(
+        loaded,
+        """MATCH (f:Filing) WHERE any(key IN keys(f) WHERE key CONTAINS 'url')
+           RETURN count(f)""",
+    )
+    assert addresses == 0
+
+
 def test_amended_forms_do_not_duplicate_insiders_or_companies(loaded: Neo4jConfig) -> None:
     [[amended]] = rows(
         loaded, "MATCH ()-[l:INSIDER_OF]->() WHERE l.doc_type ENDS WITH '/A' RETURN count(l)"

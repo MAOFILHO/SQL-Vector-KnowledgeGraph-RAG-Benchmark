@@ -148,3 +148,39 @@ def test_chunks_say_where_they_are_from(tmp_path: Path) -> None:
         ("f-1:1A:0001", 1, "Alpha Inc | 8-K filed 2022-01-31 | Item 1A Risk Factors\nSupply is short."),
         ("f-1:1A:0002", 1, "Alpha Inc | 8-K filed 2022-01-31 | Item 1A Risk Factors\nPrices rise."),
     ]
+
+
+@pytest.mark.parametrize(
+    ("relationship", "roles"),
+    [
+        ("Director", ["is_director"]),
+        ("DirectorOther", ["is_director", "is_other"]),
+        ("OfficerOther", ["is_officer", "is_other"]),
+        ("TenPercentOwnerOther", ["is_ten_pct_owner", "is_other"]),
+        (
+            "Director,Officer,TenPercentOwnerOther",
+            ["is_director", "is_officer", "is_ten_pct_owner", "is_other"],
+        ),
+        (None, []),
+    ],
+)
+def test_roles_come_from_the_relationship_text(
+    tmp_path: Path, relationship: str | None, roles: list[str]
+) -> None:
+    # The fields in the source say the opposite, so using them would fail.
+    fields = ["is_director", "is_officer", "is_ten_pct_owner", "is_other"]
+    source = {field: field not in roles for field in fields}
+    facts = normalise(staging(tmp_path, [link("a", relationship=relationship, **source)]))
+    [found] = facts.insider_links
+    assert [field for field in fields if getattr(found, field)] == roles
+    assert found.relationship == relationship
+
+
+def test_unknown_role_is_an_error(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="DirectorTrustee"):
+        normalise(staging(tmp_path, [link("a", relationship="DirectorTrustee")]))
+
+
+def test_web_addresses_are_left_out(tmp_path: Path) -> None:
+    facts = normalise(staging(tmp_path, [link("a")]))
+    assert "https://" not in repr(facts)

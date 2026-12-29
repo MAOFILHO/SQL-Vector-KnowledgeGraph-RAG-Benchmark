@@ -14,7 +14,7 @@ FACTS = Facts(
     filings=[
         Filing(
             "f-1", 1, "10-K", date(2022, 1, 31), date(2021, 12, 31),
-            datetime(2022, 1, 31, 17, 29, 22), "001-1", "https://example.test/i", "https://example.test/p",
+            datetime(2022, 1, 31, 17, 29, 22), "001-1",
         )
     ],
     insider_links=[
@@ -23,7 +23,7 @@ FACTS = Facts(
             date(2022, 2, 1), date(2022, 1, 31), "4",
         ),
         InsiderLink(
-            "a-2", 200, 2, "DirectorOther", False, False, False, False, None,
+            "a-2", 200, 2, "DirectorOther", False, True, False, True, None,
             date(2022, 2, 1), date(2022, 1, 31), "3/A",
         ),
     ],
@@ -48,10 +48,9 @@ def test_each_row_becomes_one_sentence_with_its_facts() -> None:
             "according to a Form 4 filed on 2022-02-01 for the period 2022-01-31 "
             "with accession number a-1."
         ),
-        # The form's own wording is kept where the yes/no fields do not cover it.
         "insider_link:a-2:200:2": (
-            "An insider without a name (owner CIK 200) is an insider "
-            '(relationship given as "DirectorOther") of a company without a name (CIK 2), '
+            "An insider without a name (owner CIK 200) is a director and person with "
+            "another relationship of a company without a name (CIK 2), "
             "according to a Form 3/A filed on 2022-02-01 for the period 2022-01-31 "
             "with accession number a-2."
         ),

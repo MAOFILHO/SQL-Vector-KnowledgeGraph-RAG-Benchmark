@@ -38,9 +38,7 @@ CREATE TABLE filings (
     filing_date      date NOT NULL,
     period_of_report date,
     acceptance_dt    timestamp NOT NULL,
-    file_number      text NOT NULL,
-    index_url        text NOT NULL,
-    primary_doc_url  text NOT NULL
+    file_number      text NOT NULL
 );
 CREATE TABLE insider_links (
     accession_number text NOT NULL,

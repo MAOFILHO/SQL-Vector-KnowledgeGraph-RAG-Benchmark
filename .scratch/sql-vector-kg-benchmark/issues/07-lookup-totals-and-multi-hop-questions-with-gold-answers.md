@@ -14,3 +14,7 @@
 - [ ] Questions follow the data trap rules in SPEC section 3, say "in this dataset", and name no table, link type or engine
 - [ ] Development and test questions are in separate files, with no question in both
 - [ ] No arm runs on any of these questions in this ticket
+
+## Comments
+
+- 2026-12-28: The four role fields in `owner_edges.jsonl` are wrong on 845 rows (see the data traps in SPEC section 3). The gold answers must use the corrected fields from `src/load/normalise.py`, never the source fields. "DirectorOther" counts as a director. `tests/test_roles.py` holds the expected network counts.

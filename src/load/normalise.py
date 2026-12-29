@@ -1,6 +1,10 @@
-"""Turn the staged SEC files into the one set of facts that every engine loads."""
+"""Turn the staged SEC files into the one set of facts that every engine loads.
+
+The web addresses of filings are left out, so no engine holds them (SPEC section 3).
+"""
 
 import json
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -8,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 Row = dict[str, Any]
+ROLE = re.compile(r"Director|Officer|TenPercentOwner|Other|,")
 Split = Callable[[str, str], list[str]]  # header and text in, chunks out
 
 
@@ -36,8 +41,6 @@ class Filing:
     period_of_report: date | None
     acceptance_dt: datetime
     file_number: str
-    index_url: str
-    primary_doc_url: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,21 +184,30 @@ def _filing(r: Row) -> Filing:
         period_of_report=date.fromisoformat(period) if period else None,
         acceptance_dt=datetime.fromisoformat(r["acceptance_dt"]),
         file_number=r["file_number"],
-        index_url=r["index_url"],
-        primary_doc_url=r["primary_doc_url"],
     )
 
 
+def _roles(relationship: str | None) -> set[str]:
+    """The roles in the text. The source joins some without a comma, such as "DirectorOther",
+    and its own yes/no fields are wrong on those rows.
+    """
+    text = relationship or ""
+    if ROLE.sub("", text):
+        raise ValueError(f"owner_edges.jsonl has an unknown relationship: {text!r}")
+    return set(ROLE.findall(text))
+
+
 def _insider_link(r: Row) -> InsiderLink:
+    roles = _roles(r["relationship"])
     return InsiderLink(
         accession_number=r["accession_number"],
         owner_cik=r["owner_cik"],
         issuer_cik=r["issuer_cik"],
         relationship=r["relationship"],
-        is_officer=r["is_officer"],
-        is_director=r["is_director"],
-        is_ten_pct_owner=r["is_ten_pct_owner"],
-        is_other=r["is_other"],
+        is_officer="Officer" in roles,
+        is_director="Director" in roles,
+        is_ten_pct_owner="TenPercentOwner" in roles,
+        is_other="Other" in roles,
         officer_title=r["officer_title"],
         filing_date=date.fromisoformat(r["filing_date"]),
         period_of_report=date.fromisoformat(r["period_of_report"]),

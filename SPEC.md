@@ -51,7 +51,7 @@ It fits because one source holds tables, text and links. Counts below were measu
 | 10-K text | `sections.jsonl` | 409 sections, 115 companies, about 16.9M characters |
 | Subsidiaries | `subsidiaries.jsonl` | 3,815 rows, 74 parent companies |
 
-**It supports multi-hop questions.** 1,817 directors sit on two or more boards. The largest group joined by shared directors has 1,193 companies. Lockheed Martin reaches 3 companies at 1 board hop, 16 more at 2, and 52 more at 3.
+**It supports multi-hop questions.** 1,837 directors sit on two or more boards. The largest group joined by shared directors has 1,203 companies. Lockheed Martin reaches 3 companies at 1 board hop, 16 more at 2, and 53 more at 3. These counts use the corrected roles (see the data traps).
 
 ### Data traps
 
@@ -62,6 +62,8 @@ It fits because one source holds tables, text and links. Counts below were measu
 | `auditors.jsonl` has 20 rows, and some 10-K text names the auditor | Do not load it. Do not ask about auditors, not even as a "no answer" question |
 | 81 insider rows have a blank insider name and a blank company name | Keep the row. Match on `owner_cik` and `issuer_cik`. Do not ask about these insiders by name. Two companies have no name in any file: do not ask about them by name |
 | 22 full names belong to more than one ID | Use some of these on purpose in lookup questions |
+| 845 insider rows join role names without a comma ("DirectorOther", "OfficerOther", "TenPercentOwnerOther"), and their `is_director`, `is_officer`, `is_ten_pct_owner` and `is_other` fields are wrong | Set all four fields from the `relationship` text, in the shared normalise step. All arms and the gold answers use the corrected fields, never the ones in the source file |
+| Filings have two web addresses, `index_url` and `primary_doc_url`. They would make the embeddings worse | Leave them out of every arm, so that all arms hold the same facts. Do not ask about them |
 | Amended forms (`3/A`, `4/A`, `5/A`) repeat facts | Count distinct insiders or companies, not rows |
 | Company names vary or are blank for the same ID | Use one name per `cik`: from `companies.jsonl` first, then the latest non-blank name in `owner_edges.jsonl` |
 | Only 22 companies with 10-K text share a director with another company (15 of them in the large network) | This limits "text + links" questions; see section 5 |

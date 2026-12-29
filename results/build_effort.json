@@ -1,14 +1,14 @@
 {
   "sql": {
     "load_seconds": 4.2,
-    "storage_bytes": 70336512
+    "storage_bytes": 68829184
   },
   "vector": {
-    "load_seconds": 265.1,
+    "load_seconds": 269.0,
     "storage_bytes": 234528768
   },
   "kg": {
-    "load_seconds": 13.2,
-    "storage_bytes": 59924480
+    "load_seconds": 14.0,
+    "storage_bytes": 57802752
   }
 }

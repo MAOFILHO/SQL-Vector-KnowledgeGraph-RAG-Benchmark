@@ -1,8 +1,7 @@
 """Write each structured row as one plain sentence, for the vector store.
 
-Every field is included except the two web addresses of a filing: they carry no meaning to
-embed, and no question asks for them. Companies known only from insider forms have no row in
-companies.jsonl, so they appear in the sentences of their insider links.
+Companies known only from insider forms have no row in companies.jsonl, so they appear in
+the sentences of their insider links.
 """
 
 from dataclasses import dataclass
@@ -77,18 +76,17 @@ def _filing(f: Filing, company: str) -> str:
 
 
 def _insider_link(x: InsiderLink, insider: str, company: str) -> str:
-    known = {
-        "Director": ("director", x.is_director),
-        "Officer": ("officer", x.is_officer),
-        "TenPercentOwner": ("ten percent owner", x.is_ten_pct_owner),
-        "Other": ("person with another relationship", x.is_other),
-    }
-    roles = [name for name, holds in known.values() if holds]
+    roles = [
+        name
+        for name, holds in (
+            ("director", x.is_director),
+            ("officer", x.is_officer),
+            ("ten percent owner", x.is_ten_pct_owner),
+            ("person with another relationship", x.is_other),
+        )
+        if holds
+    ]
     role = f"a {' and '.join(roles)}" if roles else "an insider"
-    # A few forms say more than the yes/no fields do, such as "DirectorOther".
-    covered = {word for word, (_, holds) in known.items() if holds}
-    if x.relationship and set(x.relationship.split(",")) != covered:
-        role += f' (relationship given as "{x.relationship}")'
     if x.officer_title:
         role += f" ({x.officer_title})"
     return (

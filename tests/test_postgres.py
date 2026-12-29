@@ -96,6 +96,21 @@ def test_wrong_counts_fail_clearly_and_keep_the_earlier_data(
     assert contents(loaded) == before
 
 
+def test_corrected_roles_are_loaded_and_web_addresses_are_not(loaded: PostgresConfig) -> None:
+    with connect_arms(loaded) as arms:
+        joined = arms.execute(
+            """SELECT count(*), count(*) FILTER (WHERE is_director AND is_other)
+               FROM insider_links WHERE relationship = 'DirectorOther'"""
+        ).fetchone()
+        addresses = one(
+            arms,
+            """SELECT count(*) FROM information_schema.columns
+               WHERE table_schema = 'public' AND column_name LIKE '%url%'""",
+        )
+    assert joined == (238, 238)
+    assert addresses == 0
+
+
 def test_auditors_are_not_loaded(loaded: PostgresConfig) -> None:
     with connect_admin(loaded) as admin:
         rows = admin.execute(
