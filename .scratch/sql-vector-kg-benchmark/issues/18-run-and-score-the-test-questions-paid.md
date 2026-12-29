@@ -15,3 +15,7 @@
 - [ ] `make score` gives identical numbers twice with no LLM calls
 - [ ] Prompts, questions and gold answers are not changed after results are seen. Any problem found is reported to the owner
 - [ ] The owner sees the results and the total spent
+
+## Comments
+
+- 2026-12-28 (from ticket 19): run the test run inside `run_alone("test run")` from `src/lock.py`. The speed track uses the same lock, so the two cannot run at the same time.

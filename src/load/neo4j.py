@@ -7,7 +7,14 @@ from dataclasses import asdict, fields
 from itertools import batched
 from typing import Any, LiteralString
 
-from neo4j import READ_ACCESS, WRITE_ACCESS, GraphDatabase, ManagedTransaction, Session
+from neo4j import (
+    READ_ACCESS,
+    WRITE_ACCESS,
+    Driver,
+    GraphDatabase,
+    ManagedTransaction,
+    Session,
+)
 
 from src.config import Neo4jConfig
 from src.containers import neo4j_storage_bytes, start_neo4j, temporary_neo4j
@@ -80,6 +87,12 @@ COUNTS: dict[str, LiteralString] = {
 }
 
 
+def open_driver(config: Neo4jConfig) -> Driver:
+    return GraphDatabase.driver(
+        f"bolt://127.0.0.1:{config.bolt_port}", auth=(config.user, config.password)
+    )
+
+
 def admin_session(config: Neo4jConfig) -> AbstractContextManager[Session]:
     return _session(config, WRITE_ACCESS)
 
@@ -126,9 +139,7 @@ def measure_neo4j(facts: Facts, config: Neo4jConfig, expected: dict[str, int]) -
 @contextmanager
 def _session(config: Neo4jConfig, access: str) -> Iterator[Session]:
     with (
-        GraphDatabase.driver(
-            f"bolt://127.0.0.1:{config.bolt_port}", auth=(config.user, config.password)
-        ) as driver,
+        open_driver(config) as driver,
         driver.session(default_access_mode=access) as session,
     ):
         yield session

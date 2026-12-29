@@ -60,15 +60,26 @@ def temporary_neo4j(config: Neo4jConfig, name: str, port_offset: int) -> Iterato
 def neo4j_storage_bytes(config: Neo4jConfig) -> int:
     """The size of the data and index files, without the transaction logs."""
     container = f"{config.project}-neo4j-1"
-    found = subprocess.run(
-        ["docker", "exec", container, "du", "-sk", "/data/databases/neo4j"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if found.returncode:
-        raise ContainerError(f"Could not measure the storage of Neo4j: {found.stderr.strip()}")
-    return int(found.stdout.split()[0]) * 1024
+    return int(_docker("exec", container, "du", "-sk", "/data/databases/neo4j").split()[0]) * 1024
+
+
+def other_containers(project: str) -> list[str]:
+    """Running containers of other projects."""
+    names = _docker("ps", "--format", "{{.Names}}").split()
+    return sorted(name for name in names if not name.startswith(project))
+
+
+def docker_resources() -> tuple[int, int]:
+    """The processors and the bytes of memory that Docker may use."""
+    cpus, memory = _docker("info", "--format", "{{.NCPU}} {{.MemTotal}}").split()
+    return int(cpus), int(memory)
+
+
+def _docker(*args: str) -> str:
+    done = subprocess.run(["docker", *args], capture_output=True, text=True, check=False)
+    if done.returncode:
+        raise ContainerError(f"`docker {' '.join(args)}` failed: {done.stderr.strip()}")
+    return done.stdout
 
 
 def _has_neo4j_data(config: Neo4jConfig) -> bool:
