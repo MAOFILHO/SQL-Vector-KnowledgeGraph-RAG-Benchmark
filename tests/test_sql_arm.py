@@ -1,16 +1,15 @@
-"""The sql arm and `make ask`, on a real database with a fake LLM. Needs `make up`."""
+"""The sql arm, on a real database with a fake LLM. Needs `make up`."""
 
 import re
 from collections.abc import Iterator
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
 from src.arms.arm import Answer
 from src.arms.llm import FakeLLM, call_tool
 from src.arms.sql import sql_arm
-from src.ask import EXAMPLE, ask
+from src.ask import EXAMPLE
 from src.config import Config, load_config
 from src.load.normalise import Facts
 from src.load.postgres import connect_admin, load_postgres
@@ -41,21 +40,6 @@ def run(config: Config, *queries: str) -> Answer:
     steps = [call_tool("run_sql", {"query": query}) for query in queries]
     with sql_arm(config, FakeLLM([*steps, DONE])) as arm:
         return arm.answer("Which one?")
-
-
-def test_the_example_command_shows_and_saves_a_correct_answer(
-    loaded: Config, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    path = tmp_path / "example.jsonl"
-    ask(loaded, path)
-    shown = capsys.readouterr().out
-    assert "MCDONALDS CORP" in shown.upper()
-    assert "Correct:      yes" in shown
-    assert "fake" in shown
-    saved = path.read_text()
-    ask(loaded, path)
-    assert "already saved" in capsys.readouterr().out
-    assert path.read_text() == saved
 
 
 def test_the_right_answer_of_the_example_agrees_with_the_source_facts(facts: Facts) -> None:

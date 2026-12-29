@@ -88,9 +88,11 @@ COUNTS: dict[str, LiteralString] = {
 
 
 def open_driver(config: Neo4jConfig) -> Driver:
-    return GraphDatabase.driver(
-        f"bolt://127.0.0.1:{config.bolt_port}", auth=(config.user, config.password)
-    )
+    return GraphDatabase.driver(address(config), auth=(config.user, config.password))
+
+
+def address(config: Neo4jConfig) -> str:
+    return f"bolt://127.0.0.1:{config.bolt_port}"
 
 
 def admin_session(config: Neo4jConfig) -> AbstractContextManager[Session]:
@@ -98,7 +100,9 @@ def admin_session(config: Neo4jConfig) -> AbstractContextManager[Session]:
 
 
 def arms_session(config: Neo4jConfig) -> AbstractContextManager[Session]:
-    """What the arms use: it cannot write, and the server stops its queries at the limit.
+    """The access that the arms have: no writes, and the server stops queries at the limit.
+
+    The kg arm itself opens the same kind of session with the async driver, to add a cut-off.
 
     Community has no user roles, so the arms share the admin user. Read access also blocks
     changes to users and passwords, which the read-only setting does not cover.

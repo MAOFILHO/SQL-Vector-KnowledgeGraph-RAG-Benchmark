@@ -3,7 +3,7 @@
 import json
 import time
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from src.arms.llm import LLM, Block, Request
@@ -20,7 +20,8 @@ class Result:
     cut: bool
     length: int  # in characters, before any cut
     length_at_least: bool = False  # measuring stopped early, so the real length may be longer
-    measuring_ms: float = 0  # spent after the cut, only to measure the length
+    measuring_ms: float = 0  # spent after the cut, to measure the length and drop the rest
+    embedding_ms: float = 0  # spent before the query, to embed its text
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,7 @@ class ToolCall:
     failed: bool
     ms: float  # the query and reading its rows up to the cut
     measuring_ms: float  # reading on after the cut; in neither `db_ms` nor `total_ms`
+    embedding_ms: float = 0  # vector arm only; in `total_ms` but not in `db_ms`
 
 
 @dataclass(frozen=True)
@@ -179,9 +181,29 @@ class Arm:
             original_length=result.length,
             original_length_at_least=result.length_at_least,
             failed=failed,
-            ms=(time.perf_counter() - start) * 1000 - result.measuring_ms,
+            ms=(time.perf_counter() - start) * 1000 - result.measuring_ms - result.embedding_ms,
             measuring_ms=result.measuring_ms,
+            embedding_ms=result.embedding_ms,
         )
+
+
+def query_text(arguments: dict[str, Any]) -> str:
+    """The `query` that every arm's own tool needs, in characters that can be sent on."""
+    query = arguments.get("query")
+    if not isinstance(query, str) or not query.strip():
+        raise QueryFailed("The tool needs a `query` with text.")
+    return query.encode(errors="replace").decode()
+
+
+def finish(result: Result, clean_up: Callable[[], None]) -> Result:
+    """Close the query. Dropping the unread rows of a cut result is not part of its time."""
+    start = time.perf_counter()
+    clean_up()
+    if not result.cut:
+        return result
+    return replace(
+        result, measuring_ms=result.measuring_ms + (time.perf_counter() - start) * 1000
+    )
 
 
 def format_rows(

@@ -1,0 +1,231 @@
+"""The three arms side by side, and the kg arm, with fake LLMs. Needs `make up`.
+
+Postgres and Neo4j hold all the facts here. The vector store holds a small part of them.
+"""
+
+import json
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+from neo4j import Query
+
+from src.arms.arm import Answer, Arm, ToolCall
+from src.arms.kg import kg_arm
+from src.arms.llm import LLM, FakeLLM, Request, Step, call_tool
+from src.arms.sql import sql_arm
+from src.arms.vector import vector_arm
+from src.ask import CYPHER, EXAMPLE, ask
+from src.attempts import Attempts
+from src.config import Config, load_config
+from src.load.neo4j import admin_session
+from src.load.normalise import Facts
+from src.load.postgres import connect_admin, load_postgres
+from src.load.vector import Embedder, load_vector
+from tests.neo4j_container import loaded_container
+from tests.small_facts import small_counts, small_facts
+
+PROJECT = load_config()
+NAME = "benchmark_arms_test"
+VECTOR_NAME = "benchmark_arms_vector_test"
+DONE = call_tool("answer", {"answer": ["1"], "evidence_ids": [], "abstained": False})
+
+OpenArm = Callable[[Config, LLM], AbstractContextManager[Arm]]
+# Each arm, its tool, and a call that fails.
+ARMS: dict[str, tuple[OpenArm, Step]] = {
+    "sql": (sql_arm, call_tool("run_sql", {"query": "SELECT nme FROM companies"})),
+    "vector": (vector_arm, call_tool("search", {"query": "a", "limit": -1})),
+    "kg": (kg_arm, call_tool("run_cypher", {"query": "MATCH (c:Company RETURN c"})),
+}
+
+
+@pytest.fixture(scope="module")
+def loaded(facts: Facts) -> Iterator[Config]:
+    def remove() -> None:
+        with connect_admin(PROJECT.postgres, autocommit=True) as admin:
+            for name in (NAME, VECTOR_NAME):
+                admin.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+            admin.execute(f"DROP ROLE IF EXISTS {NAME}")
+
+    remove()
+    postgres = replace(
+        PROJECT.postgres, database=NAME, vector_database=VECTOR_NAME, arms_user=NAME
+    )
+    with connect_admin(PROJECT.postgres, autocommit=True) as admin:
+        admin.execute(f"CREATE DATABASE {NAME}")
+    load_postgres(facts, postgres, PROJECT.dataset.expected_counts)
+    small = small_facts(facts)
+    embed = Embedder(PROJECT.dataset.model_path)
+    load_vector(small, embed, postgres.vector_store, small_counts(small))
+    with loaded_container(facts, "test-arms", port_offset=9) as neo4j:
+        # The first query after a start is slow, and could reach the short limit of the tests.
+        with admin_session(neo4j) as session:
+            session.run(Query(CYPHER, timeout=60)).consume()
+        yield replace(PROJECT, postgres=postgres, neo4j=neo4j)
+    remove()
+
+
+# --- side by side ---
+
+
+def test_the_example_command_shows_and_saves_three_answers(
+    loaded: Config, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "example.jsonl"
+    ask(loaded, path)
+    shown = [line.split() for line in capsys.readouterr().out.splitlines()]
+    attempts = Attempts(path).all()
+    assert [c.result for a in attempts for c in a.answer.calls if c.failed] == []
+    assert ["Arm", "sql", "vector", "kg"] in shown
+    assert ["Correct", "yes", "yes", "yes"] in shown
+    assert ["LLM", "fake", "fake", "fake"] in shown
+    assert [a.arm for a in attempts] == ["sql", "vector", "kg"]
+    for attempt in attempts:
+        answer = attempt.answer
+        assert attempt.correct and 0 < answer.db_ms <= answer.total_ms
+        assert answer.tokens.input > 0 and answer.tokens.output > 0
+        # Every arm cites the same rows in the same form.
+        assert {e.split(":")[-1] for e in answer.evidence_ids} == set(EXAMPLE.gold)
+        assert all(e.startswith("insider_link:") for e in answer.evidence_ids)
+    saved = path.read_text()
+    ask(loaded, path)
+    assert "not asked again: 3" in capsys.readouterr().out
+    assert path.read_text() == saved
+
+
+def failed_calls(config: Config, name: str) -> tuple[list[Request], Answer]:
+    open_arm, wrong = ARMS[name]
+    llm = FakeLLM([wrong] * 4)
+    with open_arm(config, llm) as arm:
+        return llm.requests, arm.answer("Which one?")
+
+
+def test_all_arms_send_the_same_prompt_and_model_settings(loaded: Config) -> None:
+    requests = [failed_calls(loaded, name)[0][0] for name in ARMS]
+    first = requests[0]
+    for request in requests:
+        assert request.system.startswith(loaded.llm.answer_prompt)
+        assert request.messages == first.messages
+        assert request.tools[-1] == first.tools[-1]  # the answer tool
+        assert len(request.tools) == 2
+        for setting in ("model", "effort", "max_output_tokens"):
+            assert getattr(request, setting) == getattr(first, setting)
+
+
+@pytest.mark.parametrize("name", ARMS)
+def test_a_failed_query_returns_its_error_and_three_calls_are_the_limit(
+    loaded: Config, name: str
+) -> None:
+    requests, answer = failed_calls(loaded, name)
+    assert [call.failed for call in answer.calls] == [True] * 3
+    for call, request in zip(answer.calls, requests[1:], strict=True):
+        [sent] = request.messages[-1]["content"]
+        assert call.result and call.result in sent["content"] and sent["is_error"]
+
+
+def test_the_arms_get_descriptions_of_similar_length(loaded: Config) -> None:
+    schemas, with_tools = [], []
+    for name in ARMS:
+        request = failed_calls(loaded, name)[0][0]
+        schema = len(request.system) - len(loaded.llm.answer_prompt)
+        schemas.append(schema)
+        with_tools.append(schema + len(json.dumps(request.tools)))
+    for lengths in (schemas, with_tools):
+        assert max(lengths) <= 1.2 * min(lengths), lengths
+
+
+# --- the kg arm ---
+
+
+def cypher(config: Config, *queries: str) -> list[ToolCall]:
+    steps = [call_tool("run_cypher", {"query": query}) for query in queries]
+    with kg_arm(config, FakeLLM([*steps, DONE])) as arm:
+        return arm.answer("Which one?").calls
+
+
+def test_a_failed_cypher_query_gives_the_database_error(loaded: Config) -> None:
+    calls = cypher(loaded, "MATCH (c:Company RETURN c", "RETURN 40 + 2 AS n")
+    assert [c.failed for c in calls] == [True, False]
+    assert "Invalid input" in calls[0].result
+    assert calls[1].result == '["n"]\n[42]\n(Rows: 1)'
+
+
+def test_nodes_links_and_paths_are_readable(loaded: Config) -> None:
+    [call] = cypher(
+        loaded,
+        """MATCH p = (i:Insider {owner_cik: 938885})-[l:INSIDER_OF]->(c:Company {cik: 63908})
+           RETURN p, [c] AS companies LIMIT 1""",
+    )
+    [[insider, link, company], companies] = json.loads(call.result.splitlines()[1])
+    assert (insider["node"], insider["owner_cik"]) == ("Insider", 938885)
+    assert (link["link"], link["is_director"]) == ("INSIDER_OF", True)
+    assert link["filing_date"].startswith("2022-") and link["accession_number"]
+    assert companies == [company] and company["cik"] == 63908
+
+
+def test_a_long_cypher_result_is_cut_and_measured(loaded: Config) -> None:
+    long, huge, after = cypher(
+        loaded,
+        "MATCH (c:Company) RETURN c.cik, c.name",
+        "MATCH (a:Insider), (b:Insider) RETURN a.name, b.name",
+        "RETURN 7 AS n",
+    )
+    limit = loaded.llm.max_result_characters
+    for call in (long, huge):
+        assert not call.failed and call.result_cut and "more rows" in call.result
+        assert limit * 0.9 < len(call.result) < limit + 500
+    assert limit < long.original_length < 1_000_000 and not long.original_length_at_least
+    assert huge.original_length > limit and huge.original_length_at_least
+    assert "7" in after.result
+
+
+def test_the_server_time_limit_is_a_failed_call(loaded: Config) -> None:
+    slow = "UNWIND range(1, 1000000000) AS a UNWIND range(1, 1000) AS b RETURN count(*)"
+    # The arm waits longer than the server here, so the server must stop it.
+    patient = replace(loaded, neo4j=replace(loaded.neo4j, arms_timeout_seconds=30))
+    calls = cypher(patient, slow, "RETURN 7 AS n")
+    assert calls[0].failed and calls[0].ms < 15_000
+    assert "7" in calls[1].result
+
+
+def test_a_path_search_that_ignores_the_server_limit_is_cut_off(loaded: Config) -> None:
+    search = """MATCH (a:Company), (b:Company)
+        WHERE a.name STARTS WITH 'LOCKHEED' AND toLower(b.name) CONTAINS 'cheniere'
+        MATCH p = SHORTEST 1 (a)(()-[r:INSIDER_OF WHERE r.is_director]-())+(b)
+        RETURN length(p)"""
+    short = replace(loaded, neo4j=replace(loaded.neo4j, arms_timeout_seconds=1))
+    calls = cypher(short, search, "RETURN 7 AS n")
+    assert calls[0].failed and "limit of 1 seconds" in calls[0].result
+    assert calls[0].ms < 3_000
+    assert not calls[1].failed and "7" in calls[1].result
+
+
+def test_rows_that_came_before_the_time_limit_still_count(loaded: Config) -> None:
+    short = replace(loaded, neo4j=replace(loaded.neo4j, arms_timeout_seconds=1))
+    few = replace(short, llm=replace(short.llm, max_result_characters=100))
+    endless = "UNWIND range(1, 1000000000) AS a RETURN a"
+    never_measured = replace(few, llm=replace(few.llm, max_measured_characters=10**12))
+    [call] = cypher(never_measured, endless)
+    assert not call.failed and call.result_cut and call.original_length_at_least
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "CREATE (:Insider {owner_cik: -1})",
+        "MATCH (f:Filing) DETACH DELETE f",
+        "CREATE USER extra SET PASSWORD 'extra-extra'",
+    ],
+)
+def test_the_kg_arm_cannot_write(loaded: Config, query: str) -> None:
+    calls = cypher(loaded, query, "MATCH (f:Filing) RETURN count(f)")
+    assert calls[0].failed
+    assert "[5732]" in calls[1].result
+
+
+def test_text_that_cannot_be_encoded_is_only_a_failed_call(loaded: Config) -> None:
+    calls = cypher(loaded, "RETURN \ud800", "RETURN 7 AS n")
+    assert [c.failed for c in calls] == [True, False]

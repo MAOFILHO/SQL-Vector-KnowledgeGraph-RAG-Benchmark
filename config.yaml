@@ -34,7 +34,13 @@ llm: # the same for every arm
       one per item. For a path, list every company and insider on it in order.
       For a number, one item with digits only. For anything else, one item with
       a short text.
-    - evidence_ids: the IDs of the rows or text chunks that support the answer.
+    - evidence_ids: the IDs of the rows or text chunks that support the answer,
+      written like this:
+      a text chunk: its chunk ID, such as 0000936468-22-000008:1A:0005
+      a company: company:<cik>
+      a filing: filing:<accession_number>
+      an insider link: insider_link:<accession_number>:<owner_cik>:<issuer_cik>
+      a subsidiary: subsidiary:<subsidiary_id>
     - abstained: true, with an empty answer, if the dataset does not hold the
       answer. Do not guess.
 

@@ -9,7 +9,7 @@ down: ## Stop the databases. The loaded data is kept
 load: ## Download the dataset if needed, load every engine and check the counts. Takes about 5 minutes
 	uv run python -m src.load
 
-ask: up ## Ask one example question with fake LLM responses and real database queries. Costs nothing
+ask: up ## Ask all arms one example question, with fake LLM responses and real database queries. Costs nothing
 	uv run python -m src.ask
 
 speed: up ## Compare the speed of Postgres, DuckDB and Neo4j on a small generated network. Takes about a minute

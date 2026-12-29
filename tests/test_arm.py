@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from src.arms.arm import Arm, QueryFailed, Result, Tool, format_rows
+from src.arms.arm import Arm, QueryFailed, Result, Tool, finish, format_rows
 from src.arms.llm import FakeLLM, Step, call_tool, stopped_at_the_limit
 from src.config import LLMConfig, load_config
 
@@ -180,6 +180,15 @@ def test_an_error_while_measuring_keeps_the_result() -> None:
 def test_an_error_before_the_cut_is_a_failed_query() -> None:
     with pytest.raises(QueryFailed):
         format_rows(["x"], failing_after(2), 32, 1_000)
+
+
+def test_dropping_the_rest_of_a_cut_result_is_left_out_of_the_time() -> None:
+    def slow() -> None:
+        time.sleep(0.05)
+
+    whole, cut = Result("a", cut=False, length=1), Result("a", cut=True, length=9)
+    assert finish(whole, slow).measuring_ms == 0
+    assert finish(cut, slow).measuring_ms >= 50
 
 
 def test_time_spent_measuring_is_left_out_of_both_times() -> None:

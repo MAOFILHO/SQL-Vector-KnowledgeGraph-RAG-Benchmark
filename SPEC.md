@@ -148,7 +148,7 @@ Use these three as unit tests for the gold-answer code. Do not use them as test 
 | Abstained | Said "not in the data" when an answer exists |
 | Reply cut off | A reply hit the output token limit, so there is no final answer. The question is not solved, but the attempt is marked and reported separately, never as an ordinary wrong answer |
 | Result cut | How often a query result was longer than 12,000 characters, per arm and question type |
-| Time | Total time, and database time alone |
+| Time | Total time, and database time alone. The vector arm embeds each query before it searches: that time is in the total, not in the database time, and is also saved on its own |
 | Cost | Input and output tokens per question |
 | Build effort | Load time and storage per arm |
 

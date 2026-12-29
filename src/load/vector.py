@@ -8,6 +8,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pgvector.psycopg import register_vector
 from sentence_transformers import SentenceTransformer
+from transformers.utils.logging import disable_progress_bar
 
 from src.config import PostgresConfig
 from src.load.counts import check_counts
@@ -53,6 +54,8 @@ class Embedder:
     """The model from the dataset. It runs on this machine and never uses the network."""
 
     def __init__(self, model_path: Path) -> None:
+        # For the whole program: the bar would show in the output of every command.
+        disable_progress_bar()  # type: ignore[no-untyped-call]
         self._model = SentenceTransformer(str(model_path), local_files_only=True)
 
     def __call__(self, texts: Sequence[str]) -> Vectors:
