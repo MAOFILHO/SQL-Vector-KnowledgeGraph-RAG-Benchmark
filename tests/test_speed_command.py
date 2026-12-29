@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pytest
 
+import src.speed.__main__ as command
 from src.config import load_config
 from src.load.postgres import connect_admin
 from src.lock import AlreadyRunning, run_alone
-from src.speed.__main__ import main
+from src.speed.__main__ import OthersRunning, main
 
 SMALL = ["--nodes", "300", "--links", "5", "--hops", "3"]
 
@@ -54,4 +55,26 @@ def test_one_command_times_every_engine_and_cleans_up(
 def test_the_command_does_not_start_while_the_test_run_is_active(tmp_path: Path) -> None:
     with run_alone("test run"), pytest.raises(AlreadyRunning):
         main([*SMALL, "--output", str(tmp_path)])
+    assert not list(tmp_path.iterdir())
+
+
+def test_the_sweep_saves_every_network_and_draws_one_chart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(command, "SWEEP", [(300, 5), (400, 10)])
+    monkeypatch.setattr(command, "other_containers", lambda project: [])
+    main(["--sweep", "--hops", "2", "--output", str(tmp_path)])
+    assert {path.name for path in tmp_path.iterdir()} == {
+        "300-nodes-5-links-2-hops-seed-7.json",
+        "400-nodes-10-links-2-hops-seed-7.json",
+        "sweep.svg",
+    }
+
+
+def test_the_sweep_does_not_start_or_stop_anything_while_other_containers_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(command, "other_containers", lambda project: ["shop-db-1"])
+    with pytest.raises(OthersRunning, match=r"(?s)shop-db-1.*--stop-others"):
+        main(["--sweep", "--output", str(tmp_path)])
     assert not list(tmp_path.iterdir())

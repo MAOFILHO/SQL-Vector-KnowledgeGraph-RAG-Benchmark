@@ -69,6 +69,16 @@ def other_containers(project: str) -> list[str]:
     return sorted(name for name in names if not name.startswith(project))
 
 
+@contextmanager
+def stopped(names: list[str]) -> Iterator[None]:
+    """Stop these containers, and start the same ones again at the end, even after a failure."""
+    try:
+        _docker("stop", *names)
+        yield
+    finally:
+        _docker("start", *names)
+
+
 def docker_resources() -> tuple[int, int]:
     """The processors and the bytes of memory that Docker may use."""
     cpus, memory = _docker("info", "--format", "{{.NCPU}} {{.MemTotal}}").split()

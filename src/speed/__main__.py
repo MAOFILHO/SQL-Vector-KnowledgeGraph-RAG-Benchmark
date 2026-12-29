@@ -7,6 +7,7 @@ import platform
 import subprocess
 import sys
 from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -16,8 +17,9 @@ import psycopg
 from neo4j.exceptions import DriverError, Neo4jError
 
 from src.config import ROOT, load_config
-from src.containers import ContainerError, docker_resources, other_containers
+from src.containers import ContainerError, docker_resources, other_containers, stopped
 from src.lock import AlreadyRunning, run_alone
+from src.speed.chart import draw, load_results
 from src.speed.compare import AnswersDiffer, Cell, compare
 from src.speed.engines import (
     DUCKDB_MEMORY_GB,
@@ -34,10 +36,21 @@ LIMIT_SECONDS = 60
 STARTS = 10
 
 
+class OthersRunning(Exception):
+    """Containers of other projects would distort the sweep."""
+
+
+# Nodes and links per node (SPEC section 7). The last one matches the earlier sparse test.
+SWEEP = [(20_000, 5), (20_000, 10), (20_000, 25), (20_000, 50), (20_000, 100), (200_000, 10)]
+
+
 def main(arguments: Sequence[str] | None = None) -> None:
     options = _options(arguments)
     with run_alone("speed track"):
-        _run(options)
+        if options.sweep:
+            _sweep(options)
+        else:
+            _run(options, options.nodes, options.links)
 
 
 def _options(arguments: Sequence[str] | None) -> argparse.Namespace:
@@ -46,16 +59,43 @@ def _options(arguments: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--links", type=int, default=10, help="average links per node")
     parser.add_argument("--hops", type=int, default=6, help="deepest query")
     parser.add_argument("--seed", type=int, default=7, help="same seed, same network")
+    parser.add_argument(
+        "--sweep", action="store_true", help="time the six fixed networks instead of --nodes and --links, and draw the chart"
+    )
+    parser.add_argument(
+        "--stop-others",
+        action="store_true",
+        help="with --sweep: stop other projects' containers, and start them again at the end",
+    )
     parser.add_argument("--output", type=Path, default=ROOT / "results/speed")
-    return parser.parse_args(arguments)
+    options = parser.parse_args(arguments)
+    if options.stop_others and not options.sweep:
+        parser.error("--stop-others works only with --sweep")
+    return options
 
 
-def _run(options: argparse.Namespace) -> None:
+def _sweep(options: argparse.Namespace) -> None:
+    others = other_containers(load_config().neo4j.project)
+    if others and not options.stop_others:
+        raise OthersRunning(
+            f"These containers of other projects are running: {', '.join(others)}. They would "
+            "distort the times. Stop them yourself, or add --stop-others to stop them now and "
+            "start them again at the end."
+        )
+    with stopped(others) if others else nullcontext():
+        saved = [_run(options, nodes, links) for nodes, links in SWEEP]
+    chart = options.output / "sweep.svg"
+    draw(load_results(saved), chart)
+    print(f"\nChart saved in {chart}")
+
+
+def _run(options: argparse.Namespace, nodes: int, links: int) -> Path:
+    """Time one network and return the file with its results."""
     config = load_config()
     others = other_containers(config.neo4j.project)
     if others:
         print(f"Other containers are running and may slow this down: {', '.join(others)}")
-    network = generate(options.nodes, options.links, options.seed)
+    network = generate(nodes, links, options.seed)
     print(f"Generated {network.nodes:,} nodes with {len(network.links):,} links. Loading ...")
 
     with (
@@ -79,7 +119,7 @@ def _run(options: argparse.Namespace) -> None:
         "network": {
             "nodes": network.nodes,
             "links": len(network.links),
-            "links_per_node": options.links,
+            "links_per_node": links,
             "seed": network.seed,
         },
         "limit_seconds": LIMIT_SECONDS,
@@ -97,8 +137,8 @@ def _run(options: argparse.Namespace) -> None:
         "other_containers_running": others,
         "cells": [asdict(cell) for cell in cells],
     }
-    path = options.output / (
-        f"{network.nodes}-nodes-{options.links}-links-{options.hops}-hops-seed-{network.seed}.json"
+    path: Path = options.output / (
+        f"{network.nodes}-nodes-{links}-links-{options.hops}-hops-seed-{network.seed}.json"
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
@@ -109,6 +149,7 @@ def _run(options: argparse.Namespace) -> None:
         if len(finished) < 2:
             print(f"Not checked at {_hops(hops)}: fewer than two engines finished.")
     print(f"Saved in {path}")
+    return path
 
 
 def _hops(hops: int) -> str:
@@ -156,7 +197,7 @@ def _gb(size: int) -> float:
 if __name__ == "__main__":
     try:
         main()
-    except AlreadyRunning as error:
+    except (AlreadyRunning, OthersRunning) as error:
         sys.exit(str(error))
     except AnswersDiffer as error:
         sys.exit(f"The speed track failed, and nothing was saved. {error}")

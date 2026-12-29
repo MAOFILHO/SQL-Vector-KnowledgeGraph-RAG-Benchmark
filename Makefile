@@ -1,4 +1,4 @@
-.PHONY: up down load speed test typecheck
+.PHONY: up down load speed speed-sweep test typecheck
 
 up: ## Start the databases and wait until they are ready
 	uv run python -m src.containers up -d --wait
@@ -11,6 +11,9 @@ load: ## Download the dataset if needed, load every engine and check the counts.
 
 speed: up ## Compare the speed of Postgres, DuckDB and Neo4j on a small generated network. Takes about a minute
 	uv run python -m src.speed
+
+speed-sweep: up ## Compare the speed on all six large networks and draw the chart. Keep the computer plugged in
+	uv run python -m src.speed --sweep
 
 test: up ## Run all tests. Test files run side by side, three at a time
 	uv run pytest -n 3 --dist loadfile
