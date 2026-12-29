@@ -38,6 +38,8 @@ class Cell:
     median_ms: float | None = None
     slowest_ms: float | None = None
     timed_queries: int = 0
+    failed_start: int | None = None
+    error: str | None = None  # the full text from the engine
 
 
 def compare(
@@ -80,7 +82,7 @@ def _time(
         answer = engine.reached(style, start, hops)
         seconds = clock() - begin
         if seconds > limit_seconds:
-            raise QueryTimeout
+            raise QueryTimeout(f"Finished after {seconds:.1f} seconds, over the limit.")
         given = answers[start]
         label = f"{engine.name} ({style})"
         if given.setdefault(label, answer) != answer:
@@ -91,6 +93,7 @@ def _time(
         return seconds
 
     times: list[float] = []
+    start = starts[0]
     try:
         warm_up = 0.0
         for start in starts:
@@ -101,10 +104,9 @@ def _time(
             times.append(ask(start))
             if sum(times) > ENOUGH_SECONDS:
                 break
-    except QueryTimeout:
-        return Cell(engine.name, style, hops, "timeout")
-    except OutOfSpace:
-        return Cell(engine.name, style, hops, "out of space")
+    except (QueryTimeout, OutOfSpace) as error:
+        status: Status = "timeout" if isinstance(error, QueryTimeout) else "out of space"
+        return Cell(engine.name, style, hops, status, failed_start=start, error=str(error))
     return Cell(
         engine.name,
         style,

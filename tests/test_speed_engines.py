@@ -10,6 +10,7 @@ from src.config import load_config
 from src.speed.engines import (
     STYLES,
     Engine,
+    OutOfSpace,
     QueryTimeout,
     Style,
     open_duckdb,
@@ -45,7 +46,7 @@ ENDLESS = {
 def engine(request: pytest.FixtureRequest) -> Iterator[Engine]:
     opened: AbstractContextManager[Engine]
     if request.param == "postgres":
-        opened = open_postgres(CONFIG.postgres, LIMIT, database="benchmark_speed_test")
+        opened = open_postgres(LIMIT, name="test-speed-postgres", port_offset=3)
     elif request.param == "duckdb":
         opened = open_duckdb(LIMIT)
     else:
@@ -80,3 +81,40 @@ def test_a_query_is_stopped_at_the_limit_and_the_engine_still_works(engine: Engi
 def test_names_and_versions_are_known(engine: Engine) -> None:
     assert engine.name in {"postgres", "duckdb", "neo4j"}
     assert engine.version[0].isdigit()
+
+
+def test_the_memory_and_disk_settings_are_read_from_the_engine(engine: Engine) -> None:
+    expected = {
+        "postgres": {"shared_buffers": "1GB", "work_mem": "256MB", "temp_file_limit": "3GB"},
+        "duckdb": {"threads": "2"},
+        "neo4j": {"server.memory.heap.max_size": "1.00GiB"},
+    }[engine.name]
+    assert expected.items() <= engine.settings.items()
+
+
+def test_running_out_of_space_keeps_the_full_error_text(engine: Engine) -> None:
+    if engine.name == "neo4j":
+        pytest.skip("no query here fills the memory of Neo4j safely")
+    query, limit, usual = {
+        "postgres": (
+            "SELECT count(*) FROM (SELECT g FROM generate_series(1, 100000000) g ORDER BY -g) s",
+            "SET temp_file_limit = '10MB'",
+            "SET temp_file_limit = '3GB'",
+        ),
+        "duckdb": (
+            "SELECT count(*) FROM (SELECT DISTINCT range + 1 FROM range(50000000))",
+            "SET memory_limit = '20MB'",
+            "SET memory_limit = '2GB'",
+        ),
+    }[engine.name]
+    connection = getattr(engine, "_connection")  # noqa: B009
+    connection.execute(limit)
+    if engine.name == "duckdb":
+        connection.execute("SET max_temp_directory_size = '1MB'")
+    try:
+        with pytest.raises(OutOfSpace, match=r"(?i)temporary file size|memory"):
+            engine.ask(query)
+    finally:
+        connection.execute(usual)
+        if engine.name == "duckdb":
+            connection.execute("SET max_temp_directory_size = '3GB'")

@@ -3,19 +3,27 @@
 import os
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 
-from src.config import ROOT, Neo4jConfig, load_config
+from src.config import ROOT, Neo4jConfig, PostgresConfig, load_config
+
+
+Restart = Callable[[], None]
 
 
 class ContainerError(Exception):
     pass
 
 
-def compose(args: list[str], neo4j: Neo4jConfig, neo4j_read_only: bool = True) -> None:
-    postgres = load_config().postgres
+def compose(
+    args: list[str],
+    neo4j: Neo4jConfig,
+    neo4j_read_only: bool = True,
+    postgres: PostgresConfig | None = None,
+) -> None:
+    postgres = postgres or load_config().postgres
     values = {
         "POSTGRES_DB": postgres.database,
         "POSTGRES_USER": postgres.admin_user,
@@ -55,6 +63,32 @@ def temporary_neo4j(config: Neo4jConfig, name: str, port_offset: int) -> Iterato
         yield temporary
     finally:
         compose(remove, temporary)
+
+
+@contextmanager
+def temporary_postgres(name: str, port_offset: int) -> Iterator[tuple[PostgresConfig, Restart]]:
+    """An empty Postgres beside the benchmark one, and a way to restart it for new settings.
+
+    Removed with its data at the end.
+    """
+    config = load_config()
+    postgres = replace(config.postgres, port=config.postgres.port + port_offset)
+    project = replace(config.neo4j, project=f"{config.neo4j.project}-{name}")
+    remove = ["down", "--volumes", "--timeout", "0"]
+
+    def start() -> None:
+        compose(["up", "--detach", "--wait", "postgres"], project, postgres=postgres)
+
+    def restart() -> None:
+        compose(["stop", "postgres"], project, postgres=postgres)
+        start()
+
+    compose(remove, project, postgres=postgres)
+    try:
+        start()
+        yield postgres, restart
+    finally:
+        compose(remove, project, postgres=postgres)
 
 
 def neo4j_storage_bytes(config: Neo4jConfig) -> int:

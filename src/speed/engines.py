@@ -9,7 +9,6 @@ import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import replace
 from itertools import batched
 from pathlib import Path
 from typing import Literal, Protocol
@@ -18,10 +17,9 @@ import duckdb
 import psycopg
 from neo4j import Query
 from neo4j.exceptions import Neo4jError
-from psycopg import sql
 
-from src.config import Neo4jConfig, PostgresConfig
-from src.containers import compose, start_neo4j, temporary_neo4j
+from src.config import Neo4jConfig
+from src.containers import compose, start_neo4j, temporary_neo4j, temporary_postgres
 from src.load.neo4j import open_driver
 from src.load.postgres import Connection, connect_admin
 from src.speed.network import Network
@@ -36,6 +34,8 @@ DUCKDB_THREADS = 2  # as in the earlier scripts
 # The Docker disk also holds the benchmark databases, so a query must never fill it.
 TEMPORARY_SPACE_GB = 3
 DUCKDB_MEMORY_GB = 2
+# Closer to DuckDB's 2 GB than the defaults (128 MB and 4 MB), which run 1 used.
+POSTGRES_MEMORY = {"shared_buffers": "1GB", "work_mem": "256MB"}
 WARM_UP_QUERIES = 500
 BATCH_SIZE = 10_000
 
@@ -51,6 +51,7 @@ class OutOfSpace(Exception):
 class Engine(Protocol):
     name: str
     version: str
+    settings: dict[str, str]  # as the engine reports them
 
     def load(self, network: Network) -> None:
         """Replace what is there."""
@@ -60,6 +61,10 @@ class Engine(Protocol):
 
     def reached(self, style: Style, start: int, hops: int) -> int:
         """Count the nodes within `hops` of `start`, without the start itself."""
+
+
+def _text(error: Exception) -> str:
+    return f"{type(error).__name__}: {error}"
 
 
 def _sql(style: Style, hops: int, start: str) -> str:
@@ -85,6 +90,18 @@ class Postgres:
         self._limit_ms = int(limit_seconds * 1000)
         self.version = connection.info.parameter_status("server_version") or "unknown"
         connection.execute(f"SET temp_file_limit = '{TEMPORARY_SPACE_GB}GB'".encode())
+        names = (
+            "shared_buffers",
+            "work_mem",
+            "hash_mem_multiplier",
+            "temp_file_limit",
+            "max_parallel_workers_per_gather",
+        )
+        self.settings = {
+            name: str(value)
+            for name in names
+            for [value] in connection.execute(f"SHOW {name}".encode())
+        }
 
     def load(self, network: Network) -> None:
         run = self._connection.execute
@@ -102,9 +119,9 @@ class Postgres:
         try:
             row = self._connection.execute(query.encode(), parameters).fetchone()
         except psycopg.errors.QueryCanceled as error:
-            raise QueryTimeout from error
+            raise QueryTimeout(_text(error)) from error
         except (psycopg.errors.ConfigurationLimitExceeded, psycopg.errors.DiskFull) as error:
-            raise OutOfSpace from error
+            raise OutOfSpace(_text(error)) from error
         assert row is not None
         return int(row[0])
 
@@ -114,19 +131,19 @@ class Postgres:
 
 @contextmanager
 def open_postgres(
-    config: PostgresConfig, limit_seconds: float, database: str = "benchmark_speed"
+    limit_seconds: float, name: str = "speed-postgres", port_offset: int = 2
 ) -> Iterator[Postgres]:
-    """A new database beside the benchmark ones, on the same server. Removed at the end."""
-    name = sql.Identifier(database)
-    drop = sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(name)
-    with connect_admin(replace(config, database="postgres"), autocommit=True) as server:
-        server.execute(drop)
-        server.execute(sql.SQL("CREATE DATABASE {}").format(name))
-        try:
-            with connect_admin(replace(config, database=database), autocommit=True) as connection:
-                yield Postgres(connection, limit_seconds)
-        finally:
-            server.execute(drop)
+    """A new container, so that the benchmark's own Postgres keeps its settings. Removed at the end.
+
+    `shared_buffers` is read only when the server starts.
+    """
+    with temporary_postgres(name, port_offset) as (config, restart):
+        with connect_admin(config, autocommit=True) as connection:
+            for setting, value in POSTGRES_MEMORY.items():
+                connection.execute(f"ALTER SYSTEM SET {setting} = '{value}'".encode())
+        restart()
+        with connect_admin(config, autocommit=True) as connection:
+            yield Postgres(connection, limit_seconds)
 
 
 class DuckDB:
@@ -136,6 +153,11 @@ class DuckDB:
     def __init__(self, connection: duckdb.DuckDBPyConnection, limit_seconds: float) -> None:
         self._connection = connection
         self._limit_seconds = limit_seconds
+        self.settings = {}
+        for name in ("memory_limit", "max_temp_directory_size", "threads"):
+            row = connection.execute(f"SELECT current_setting('{name}')").fetchone()
+            assert row is not None
+            self.settings[name] = str(row[0])
 
     def load(self, network: Network) -> None:
         self._connection.execute("CREATE OR REPLACE TABLE links (source INTEGER, target INTEGER)")
@@ -151,9 +173,9 @@ class DuckDB:
         try:
             row = self._connection.execute(query, parameters).fetchone()
         except duckdb.InterruptException as error:
-            raise QueryTimeout from error
+            raise QueryTimeout(_text(error)) from error
         except duckdb.OutOfMemoryException as error:
-            raise OutOfSpace from error
+            raise OutOfSpace(_text(error)) from error
         finally:
             timer.cancel()
             timer.join()  # so that a late interrupt cannot hit the next query
@@ -195,6 +217,11 @@ class Neo4j:
                 "WHERE name = 'Neo4j Kernel' RETURN versions[0]"
             )
             self.version = str(found.single(strict=True)[0])
+            shown = session.run(
+                "SHOW SETTINGS 'server.memory.heap.max_size', 'server.memory.pagecache.size' "
+                "YIELD name, value"
+            )
+            self.settings = {str(row["name"]): str(row["value"]) for row in shown}
 
     def load(self, network: Network) -> None:
         with self._driver.session() as session:
@@ -230,13 +257,15 @@ class Neo4j:
         except TimeoutError as error:
             self._restart()
             answer.exception()  # the lost connection has ended the query; wait for its thread
-            raise QueryTimeout from error
+            raise QueryTimeout(
+                f"No answer after {self._cut_off_seconds} seconds. Neo4j was restarted."
+            ) from error
         except Neo4jError as error:
             code = error.code or ""
             if code.startswith("Neo.ClientError.Transaction.TransactionTimedOut"):
-                raise QueryTimeout from error
+                raise QueryTimeout(_text(error)) from error
             if "OutOfMemory" in code:
-                raise OutOfSpace from error
+                raise OutOfSpace(_text(error)) from error
             raise
 
     def reached(self, style: Style, start: int, hops: int) -> int:

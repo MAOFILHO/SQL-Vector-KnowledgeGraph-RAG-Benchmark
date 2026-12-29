@@ -22,11 +22,23 @@
     "duckdb": "2.0.1",
     "neo4j": "2026.11.0"
   },
-  "engine_limits": {
-    "duckdb_threads": 2,
-    "duckdb_memory_gb": 2,
-    "sql_temporary_space_gb": 3,
-    "postgres_and_neo4j_memory": "see docker-compose.yml"
+  "engine_settings": {
+    "postgres": {
+      "shared_buffers": "1GB",
+      "work_mem": "256MB",
+      "hash_mem_multiplier": "2",
+      "temp_file_limit": "3GB",
+      "max_parallel_workers_per_gather": "2"
+    },
+    "duckdb": {
+      "memory_limit": "1.8 GiB",
+      "max_temp_directory_size": "2.7 GiB",
+      "threads": "2"
+    },
+    "neo4j": {
+      "server.memory.heap.max_size": "1.00GiB",
+      "server.memory.pagecache.size": "512.00MiB"
+    }
   },
   "duckdb_runs": "inside the Python process, without Docker or a network connection",
   "other_containers_running": [],
@@ -37,62 +49,76 @@
       "hops": 1,
       "status": "finished",
       "median_ms": 0.46,
-      "slowest_ms": 0.51,
-      "timed_queries": 10
+      "slowest_ms": 0.52,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "postgres",
       "style": "optimised",
       "hops": 1,
       "status": "finished",
-      "median_ms": 0.46,
-      "slowest_ms": 0.48,
-      "timed_queries": 10
+      "median_ms": 0.44,
+      "slowest_ms": 0.5,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "duckdb",
       "style": "simple",
       "hops": 1,
       "status": "finished",
-      "median_ms": 19.97,
-      "slowest_ms": 26.62,
-      "timed_queries": 10
+      "median_ms": 27.74,
+      "slowest_ms": 28.61,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "duckdb",
       "style": "optimised",
       "hops": 1,
       "status": "finished",
-      "median_ms": 20.56,
-      "slowest_ms": 29.27,
-      "timed_queries": 10
+      "median_ms": 26.22,
+      "slowest_ms": 27.9,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "simple",
       "hops": 1,
       "status": "finished",
-      "median_ms": 1.84,
-      "slowest_ms": 2.13,
-      "timed_queries": 10
+      "median_ms": 1.93,
+      "slowest_ms": 2.04,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "optimised",
       "hops": 1,
       "status": "finished",
-      "median_ms": 1.86,
-      "slowest_ms": 2.17,
-      "timed_queries": 10
+      "median_ms": 1.51,
+      "slowest_ms": 1.65,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "postgres",
       "style": "simple",
       "hops": 2,
       "status": "finished",
-      "median_ms": 3.2,
-      "slowest_ms": 3.38,
-      "timed_queries": 10
+      "median_ms": 3.26,
+      "slowest_ms": 3.35,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "postgres",
@@ -100,98 +126,120 @@
       "hops": 2,
       "status": "finished",
       "median_ms": 3.44,
-      "slowest_ms": 3.66,
-      "timed_queries": 10
+      "slowest_ms": 3.57,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "duckdb",
       "style": "simple",
       "hops": 2,
       "status": "finished",
-      "median_ms": 20.32,
-      "slowest_ms": 26.89,
-      "timed_queries": 10
+      "median_ms": 27.6,
+      "slowest_ms": 28.66,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "duckdb",
       "style": "optimised",
       "hops": 2,
       "status": "finished",
-      "median_ms": 26.29,
-      "slowest_ms": 27.39,
-      "timed_queries": 10
+      "median_ms": 26.3,
+      "slowest_ms": 28.84,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "simple",
       "hops": 2,
       "status": "finished",
-      "median_ms": 4.36,
-      "slowest_ms": 4.75,
-      "timed_queries": 10
+      "median_ms": 4.41,
+      "slowest_ms": 4.78,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "optimised",
       "hops": 2,
       "status": "finished",
-      "median_ms": 2.52,
-      "slowest_ms": 2.91,
-      "timed_queries": 10
+      "median_ms": 2.48,
+      "slowest_ms": 2.77,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "postgres",
       "style": "simple",
       "hops": 3,
       "status": "finished",
-      "median_ms": 374.59,
-      "slowest_ms": 519.9,
-      "timed_queries": 10
+      "median_ms": 306.64,
+      "slowest_ms": 342.13,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "postgres",
       "style": "optimised",
       "hops": 3,
       "status": "finished",
-      "median_ms": 113.28,
-      "slowest_ms": 202.95,
-      "timed_queries": 10
+      "median_ms": 106.38,
+      "slowest_ms": 115.92,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "duckdb",
       "style": "simple",
       "hops": 3,
       "status": "finished",
-      "median_ms": 36.27,
-      "slowest_ms": 50.14,
-      "timed_queries": 10
+      "median_ms": 35.66,
+      "slowest_ms": 61.14,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "duckdb",
       "style": "optimised",
       "hops": 3,
       "status": "finished",
-      "median_ms": 44.14,
-      "slowest_ms": 47.84,
-      "timed_queries": 10
+      "median_ms": 46.27,
+      "slowest_ms": 48.81,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "simple",
       "hops": 3,
       "status": "finished",
-      "median_ms": 34.48,
-      "slowest_ms": 36.57,
-      "timed_queries": 10
+      "median_ms": 33.56,
+      "slowest_ms": 34.77,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "optimised",
       "hops": 3,
       "status": "finished",
-      "median_ms": 28.68,
-      "slowest_ms": 49.63,
-      "timed_queries": 10
+      "median_ms": 28.55,
+      "slowest_ms": 29.31,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "postgres",
@@ -200,52 +248,64 @@
       "status": "out of space",
       "median_ms": null,
       "slowest_ms": null,
-      "timed_queries": 0
+      "timed_queries": 0,
+      "failed_start": 12496,
+      "error": "ConfigurationLimitExceeded: temporary file size exceeds temp_file_limit (3145728kB)"
     },
     {
       "engine": "postgres",
       "style": "optimised",
       "hops": 4,
       "status": "finished",
-      "median_ms": 372.93,
-      "slowest_ms": 395.23,
-      "timed_queries": 10
+      "median_ms": 407.48,
+      "slowest_ms": 418.15,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "duckdb",
       "style": "simple",
       "hops": 4,
       "status": "finished",
-      "median_ms": 1431.94,
-      "slowest_ms": 1505.48,
-      "timed_queries": 10
+      "median_ms": 1482.25,
+      "slowest_ms": 1556.59,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "duckdb",
       "style": "optimised",
       "hops": 4,
       "status": "finished",
-      "median_ms": 86.8,
-      "slowest_ms": 88.26,
-      "timed_queries": 10
+      "median_ms": 87.69,
+      "slowest_ms": 95.08,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "simple",
       "hops": 4,
       "status": "finished",
-      "median_ms": 77.06,
-      "slowest_ms": 86.7,
-      "timed_queries": 10
+      "median_ms": 74.24,
+      "slowest_ms": 108.95,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "optimised",
       "hops": 4,
       "status": "finished",
-      "median_ms": 68.08,
-      "slowest_ms": 74.31,
-      "timed_queries": 10
+      "median_ms": 70.83,
+      "slowest_ms": 79.93,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "postgres",
@@ -254,16 +314,20 @@
       "status": "skipped",
       "median_ms": null,
       "slowest_ms": null,
-      "timed_queries": 0
+      "timed_queries": 0,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "postgres",
       "style": "optimised",
       "hops": 5,
       "status": "finished",
-      "median_ms": 658.58,
-      "slowest_ms": 681.63,
-      "timed_queries": 10
+      "median_ms": 739.31,
+      "slowest_ms": 792.35,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "duckdb",
@@ -272,34 +336,42 @@
       "status": "out of space",
       "median_ms": null,
       "slowest_ms": null,
-      "timed_queries": 0
+      "timed_queries": 0,
+      "failed_start": 12496,
+      "error": "OutOfMemoryException: Out of Memory Error: failed to offload data block of size 128.0 KiB (2.7 GiB/2.7 GiB used).\nThis limit was set by the 'max_temp_directory_size' setting.\nBy default, this setting utilizes the available disk space on the drive where the 'temp_directory' is located.\nYou can adjust this setting, by using (for example) PRAGMA max_temp_directory_size='10GiB'\n\nPossible solutions:\n* Reducing the number of threads (SET threads=X)\n* Disabling insertion-order preservation (SET preserve_insertion_order=false)\n* Increasing the memory limit (SET memory_limit='...GB')\n\nSee also https://duckdb.org/docs/current/guides/performance/how_to_tune_workloads"
     },
     {
       "engine": "duckdb",
       "style": "optimised",
       "hops": 5,
       "status": "finished",
-      "median_ms": 97.23,
-      "slowest_ms": 133.57,
-      "timed_queries": 10
+      "median_ms": 138.27,
+      "slowest_ms": 169.91,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "simple",
       "hops": 5,
       "status": "finished",
-      "median_ms": 75.95,
-      "slowest_ms": 78.23,
-      "timed_queries": 10
+      "median_ms": 76.09,
+      "slowest_ms": 83.38,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "optimised",
       "hops": 5,
       "status": "finished",
-      "median_ms": 67.13,
-      "slowest_ms": 70.98,
-      "timed_queries": 10
+      "median_ms": 69.95,
+      "slowest_ms": 74.48,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "postgres",
@@ -308,16 +380,20 @@
       "status": "skipped",
       "median_ms": null,
       "slowest_ms": null,
-      "timed_queries": 0
+      "timed_queries": 0,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "postgres",
       "style": "optimised",
       "hops": 6,
       "status": "finished",
-      "median_ms": 946.87,
-      "slowest_ms": 988.06,
-      "timed_queries": 10
+      "median_ms": 1046.54,
+      "slowest_ms": 1109.38,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "duckdb",
@@ -326,34 +402,42 @@
       "status": "skipped",
       "median_ms": null,
       "slowest_ms": null,
-      "timed_queries": 0
+      "timed_queries": 0,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "duckdb",
       "style": "optimised",
       "hops": 6,
       "status": "finished",
-      "median_ms": 170.87,
-      "slowest_ms": 174.97,
-      "timed_queries": 10
+      "median_ms": 155.58,
+      "slowest_ms": 216.01,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "simple",
       "hops": 6,
       "status": "finished",
-      "median_ms": 72.91,
-      "slowest_ms": 77.86,
-      "timed_queries": 10
+      "median_ms": 78.36,
+      "slowest_ms": 82.87,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     },
     {
       "engine": "neo4j",
       "style": "optimised",
       "hops": 6,
       "status": "finished",
-      "median_ms": 67.64,
-      "slowest_ms": 72.11,
-      "timed_queries": 10
+      "median_ms": 70.7,
+      "slowest_ms": 71.97,
+      "timed_queries": 10,
+      "failed_start": null,
+      "error": null
     }
   ]
 }

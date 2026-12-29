@@ -1,5 +1,7 @@
 # Speed sweep: what we found
 
+> **Run 1: default Postgres memory.** Kept as a check. The main result is run 2, in `../../speed-summary.md`.
+
 Run on 2026-12-28 on an Apple M1 (16 GB) with `make speed-sweep`. The chart is `sweep.svg`, and the numbers are in the JSON files beside it. The question was always: how many nodes can be reached from a start within k hops? Times below are medians over 10 starts, warm cache, one user. The slowest times are in the JSON files, as `slowest_ms`.
 
 ## The earlier result (SPEC section 7)
@@ -29,7 +31,7 @@ Both in the optimised style, by median time. Where the gap is under 1 ms it is t
 
 - **"Graph against SQL" is too simple.** DuckDB is also SQL. With 5 or 10 links per node it matched or beat Neo4j at 6 hops. At 100 links per node and 5 hops, Neo4j was 1.4× faster than DuckDB, and at 6 hops 2.5×.
 - **On dense networks, style decides whether SQL finishes at all.** At 100 links per node, simple SQL ran out of space at 4 hops in Postgres and at 5 in DuckDB. The optimised style finished every depth. In Neo4j both styles finished everything.
-- **No query reached the 60-second limit.** The queries that did not finish hit our own limits on space, so they are marked "out of space", not "timeout". The limits were not the same for Postgres and DuckDB: see `../speed-summary.md`.
+- **No query reached the 60-second limit.** The queries that did not finish hit our own limits on space, so they are marked "out of space", not "timeout". The limits were not the same for Postgres and DuckDB: see `speed-summary.md`.
 
 ## Limits
 

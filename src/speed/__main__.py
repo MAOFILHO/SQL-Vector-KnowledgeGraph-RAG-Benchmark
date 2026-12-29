@@ -22,10 +22,7 @@ from src.lock import AlreadyRunning, run_alone
 from src.speed.chart import draw, load_results
 from src.speed.compare import AnswersDiffer, Cell, compare
 from src.speed.engines import (
-    DUCKDB_MEMORY_GB,
-    DUCKDB_THREADS,
     STYLES,
-    TEMPORARY_SPACE_GB,
     open_duckdb,
     open_neo4j,
     open_postgres,
@@ -99,7 +96,7 @@ def _run(options: argparse.Namespace, nodes: int, links: int) -> Path:
     print(f"Generated {network.nodes:,} nodes with {len(network.links):,} links. Loading ...")
 
     with (
-        open_postgres(config.postgres, LIMIT_SECONDS) as postgres,
+        open_postgres(LIMIT_SECONDS) as postgres,
         open_duckdb(LIMIT_SECONDS) as duck,
         open_neo4j(config.neo4j, LIMIT_SECONDS) as neo4j,
     ):
@@ -112,6 +109,7 @@ def _run(options: argparse.Namespace, nodes: int, links: int) -> Path:
             print(f"  {_hops(cell.hops)}, {cell.engine} {cell.style}: {_describe(cell)}", flush=True)
             cells.append(cell)
         versions = {engine.name: engine.version for engine in engines}
+        settings = {engine.name: engine.settings for engine in engines}
 
     # Reached only if all answers agree, so a saved result is always a checked one.
     result = {
@@ -127,12 +125,7 @@ def _run(options: argparse.Namespace, nodes: int, links: int) -> Path:
         "cache": "warm",
         "machine": _machine(),
         "engines": versions,
-        "engine_limits": {
-            "duckdb_threads": DUCKDB_THREADS,
-            "duckdb_memory_gb": DUCKDB_MEMORY_GB,
-            "sql_temporary_space_gb": TEMPORARY_SPACE_GB,
-            "postgres_and_neo4j_memory": "see docker-compose.yml",
-        },
+        "engine_settings": settings,
         "duckdb_runs": "inside the Python process, without Docker or a network connection",
         "other_containers_running": others,
         "cells": [asdict(cell) for cell in cells],

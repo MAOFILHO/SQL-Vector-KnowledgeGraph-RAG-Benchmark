@@ -139,3 +139,12 @@ def test_other_errors_are_not_hidden(sql: FakeEngine) -> None:
     sql.error = lambda style, hops: RuntimeError("lost connection")
     with pytest.raises(RuntimeError, match="lost connection"):
         run(sql)
+
+
+def test_a_failed_query_keeps_its_start_and_its_full_error_text(sql: FakeEngine) -> None:
+    sql.error = lambda style, hops: OutOfSpace("disk limit\nDETAIL: 3GB") if hops == 2 else None
+    cells = run(sql, hops=3)
+    failed = cells["sql", "simple", 2]
+    assert (failed.error, failed.failed_start) == ("disk limit\nDETAIL: 3GB", 1)
+    assert cells["sql", "simple", 1].error is None
+    assert cells["sql", "simple", 3].error is None

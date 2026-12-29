@@ -42,6 +42,7 @@ def test_one_command_times_every_engine_and_cleans_up(
     assert (result["users"], result["cache"], result["limit_seconds"]) == (1, "warm", 60)
     assert result["machine"]["processor"]
     assert set(result["engines"]) == {"postgres", "duckdb", "neo4j"}
+    assert result["engine_settings"]["postgres"]["work_mem"] == "256MB"
     assert len(result["cells"]) == 3 * 2 * 3
     for cell in result["cells"]:
         assert cell["status"] == "finished"
