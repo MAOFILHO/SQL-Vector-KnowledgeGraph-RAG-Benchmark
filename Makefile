@@ -1,4 +1,4 @@
-.PHONY: up down load ask speed speed-sweep test typecheck
+.PHONY: up down load ask estimate speed speed-sweep test typecheck
 
 up: ## Start the databases and wait until they are ready
 	uv run python -m src.containers up -d --wait
@@ -11,6 +11,9 @@ load: ## Download the dataset if needed, load every engine and check the counts.
 
 ask: up ## Ask all arms one example question, with fake LLM responses and real database queries. Costs nothing
 	uv run python -m src.ask
+
+estimate: ## Show the money spent, the money left and what the rest should cost. Makes no calls
+	uv run python -m src.estimate
 
 speed: up ## Compare the speed of Postgres, DuckDB and Neo4j on a small generated network. Takes about a minute
 	uv run python -m src.speed

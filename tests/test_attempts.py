@@ -25,6 +25,9 @@ class CountingArm:
         self.asked.append(question)
         return Answer(["1"], ["company:1"], False, Tokens(10, 5), 1.5, 2.5, "fake", False, [CALL])
 
+    def highest_tokens(self, question: str) -> list[Tokens]:
+        return [Tokens(10, 5)]
+
 
 def test_every_attempt_is_saved_with_its_score(tmp_path: Path) -> None:
     path = tmp_path / "new" / "attempts.jsonl"

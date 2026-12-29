@@ -5,3 +5,4 @@ data/
 __pycache__/
 .run.lock
 results/attempts/example.jsonl
+results/spending.jsonl

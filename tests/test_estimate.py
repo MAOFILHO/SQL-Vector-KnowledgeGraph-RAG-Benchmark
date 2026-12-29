@@ -1,0 +1,84 @@
+"""`make estimate`, checked against the table in SPEC section 9."""
+
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from src.arms.arm import Tokens
+from src.config import load_config
+from src.estimate import remaining, show
+from src.spending import Part, Spending
+
+CONFIG = load_config()
+HAIKU, SONNET = CONFIG.llm.arm_model, CONFIG.judge_model
+
+
+def spending(path: Path) -> Spending:
+    return Spending(path / "spending.jsonl", CONFIG.spending)
+
+
+def test_the_first_estimate_is_the_table_in_the_spec(tmp_path: Path) -> None:
+    rows = {row.part: row for row in remaining(CONFIG, spending(tmp_path))}
+    assert {part: row.planned for part, row in rows.items()} == {
+        Part.TUNING: 960,
+        Part.DEVELOPMENT_JUDGE: 64,
+        Part.TEST_RUN: 1_680,
+        Part.TEST_JUDGE: 480,
+    }
+    assert {part: round(row.usd, 2) for part, row in rows.items()} == {
+        Part.TUNING: Decimal("0.58"),
+        Part.DEVELOPMENT_JUDGE: Decimal("0.29"),
+        Part.TEST_RUN: Decimal("1.02"),
+        Part.TEST_JUDGE: Decimal("2.16"),
+    }
+
+
+def test_paid_answers_replace_the_guess_and_leave_less_to_do(tmp_path: Path) -> None:
+    now = spending(tmp_path)
+    for _ in range(4):
+        now.record_answer(Part.TUNING, HAIKU, Decimal("0.002"))
+    now.record_answer(Part.TUNING, "another-model", Decimal("9"))
+    judged = now.reserve(Part.TEST_JUDGE, SONNET, [Tokens(9_000, 9_000)] * 2, batch=True)
+    waiting = {row.part: row for row in remaining(CONFIG, now)}[Part.TEST_JUDGE]
+    assert waiting.done == 2 and waiting.each == Decimal("0.0045")  # sent, cost not known yet
+    now.settle(judged, [Tokens(0, 2_000)] * 2)
+    rows = {row.part: row for row in remaining(CONFIG, now)}
+    assert rows[Part.TUNING].done == 5
+    assert rows[Part.TUNING].usd == 955 * Decimal("0.002")
+    assert rows[Part.TEST_RUN].usd == 1_680 * Decimal("0.002")
+    assert rows[Part.TEST_JUDGE].usd == 478 * Decimal("0.01")
+    assert rows[Part.TEST_JUDGE].measured_from == 2
+
+
+def test_more_work_than_planned_is_not_negative(tmp_path: Path) -> None:
+    config = replace(
+        CONFIG,
+        spending=replace(CONFIG.spending, plan=replace(CONFIG.spending.plan, tuning_passes=0)),
+    )
+    now = spending(tmp_path)
+    now.record_answer(Part.TUNING, HAIKU, Decimal("0.002"))
+    assert {row.part: row for row in remaining(config, now)}[Part.TUNING].usd == 0
+
+
+def test_it_prints_spent_left_and_every_part(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = spending(tmp_path)
+    now.settle(now.reserve(Part.TUNING, HAIKU, [Tokens(0, 3_000_000)]), [Tokens(0, 3_000_000)])
+    show(CONFIG, now)
+    printed = capsys.readouterr().out
+    assert "Spent so far" in printed and "$1.50" in printed and "$8.50" in printed
+    assert all(part in printed for part in Part)
+    assert "It fits" in printed
+
+
+def test_it_warns_when_the_rest_does_not_fit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = spending(tmp_path)
+    now.reserve(Part.TUNING, HAIKU, [Tokens(0, 14_000_000)])  # $7
+    show(CONFIG, now)
+    assert "DOES NOT FIT" in capsys.readouterr().out
+

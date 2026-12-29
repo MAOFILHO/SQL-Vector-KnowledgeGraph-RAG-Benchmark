@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from src.arms.llm import LLM, Block, Request
+from src.arms.llm import LLM, Block, Request, most_input_tokens
 from src.config import LLMConfig
 
 
@@ -91,6 +91,12 @@ ANSWER_TOOL = {
 }
 
 
+# The longest 12,000 characters of the 10-K text take 3% more bytes than characters. The rest is
+# for what is added around a result, such as how many calls are left.
+MOST_BYTES_PER_CHARACTER = 1.05
+ADDED_TO_A_RESULT = 500
+
+
 class Arm:
     def __init__(
         self, name: str, schema: str, tools: Sequence[Tool], llm: LLM, config: LLMConfig
@@ -142,6 +148,22 @@ class Arm:
             reply_cut_off=reply_cut_off,
             calls=calls,
         )
+
+    def highest_tokens(self, question: str) -> list[Tokens]:
+        """The most that each call for one answer can use: full results, and replies at the limit.
+
+        A reply with hundreds of tool calls at once could go above it. The check before each
+        paid call would still hold the spending limit then.
+        """
+        limits = self._config
+        first = most_input_tokens(self._request([{"role": "user", "content": question}]))
+        result = int(limits.max_result_characters * MOST_BYTES_PER_CHARACTER) + ADDED_TO_A_RESULT
+        # One reply can use all tool calls, so every later request can hold every result.
+        later = first + limits.max_tool_calls * result
+        return [Tokens(first, limits.max_output_tokens)] + [
+            Tokens(later + replies * limits.max_output_tokens, limits.max_output_tokens)
+            for replies in range(1, limits.max_tool_calls + 1)
+        ]
 
     def _request(self, messages: list[dict[str, Any]]) -> Request:
         tools = [

@@ -1,8 +1,4 @@
-"""What an arm needs from an LLM, and a fake one.
-
-There is no real client yet. It comes with the spend tracking and the hard stop, so that no
-paid call can happen before those exist.
-"""
+"""What an arm needs from an LLM, and a fake one. The real one is in src/paid.py."""
 
 import json
 from collections.abc import Callable, Sequence
@@ -34,6 +30,30 @@ class Reply:
 
 class LLM(Protocol):
     def reply(self, request: Request) -> Reply: ...
+
+
+# What the API adds to a request with tools, with room to spare: it documents 286 tokens.
+ADDED_BY_THE_API = 2_000
+
+
+def most_input_tokens(request: Request) -> int:
+    """More than the request can be billed for. No token is shorter than one byte.
+
+    An earlier reply counts at its limit: its thinking is billed again, but is not in its text.
+    """
+    replies = sum(message["role"] == "assistant" for message in request.messages)
+    others = [message for message in request.messages if message["role"] != "assistant"]
+    sent = _size([request.system, request.tools, others])
+    return sent + replies * request.max_output_tokens + ADDED_BY_THE_API
+
+
+def _size(value: Any) -> int:
+    """In bytes, with 4 more per item for quotes and commas."""
+    if isinstance(value, dict):
+        return sum(_size(key) + _size(item) for key, item in value.items())
+    if isinstance(value, list):
+        return sum(map(_size, value))
+    return len(str(value).encode()) + 4
 
 
 Step = Callable[[Request], list[Block]]

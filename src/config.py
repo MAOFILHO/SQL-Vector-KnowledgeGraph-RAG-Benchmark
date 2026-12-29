@@ -1,7 +1,9 @@
 """Read config.yaml. This is the only place that knows its layout."""
 
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -84,11 +86,53 @@ class LLMConfig:
 
 
 @dataclass(frozen=True)
+class Price:
+    """In dollars per million tokens."""
+
+    input: Decimal
+    output: Decimal
+    long_prompt_over: int | None = None  # tokens. A longer prompt costs more, and so does its reply
+    long_prompt_times: Decimal = Decimal(1)
+
+
+@dataclass(frozen=True)
+class ExpectedTokens:
+    input: int
+    output: int
+
+
+@dataclass(frozen=True)
+class PlanConfig:
+    """What is still to be paid for. Counts only, so that nobody needs to open the questions."""
+
+    arms: int
+    test_questions: int
+    judged_test_questions: int
+    test_runs: int
+    development_questions: int
+    judged_development_questions: int
+    tuning_passes: int
+    development_judge_rounds: int
+    tokens_per_answer: ExpectedTokens
+    tokens_per_judge_call: ExpectedTokens
+
+
+@dataclass(frozen=True)
+class SpendingConfig:
+    max_spend_usd: Decimal  # for the whole project, not per run
+    batch_price_times: Decimal
+    prices: dict[str, Price]  # by model
+    plan: PlanConfig
+
+
+@dataclass(frozen=True)
 class Config:
     postgres: PostgresConfig
     neo4j: Neo4jConfig
     dataset: DatasetConfig
     llm: LLMConfig
+    judge_model: str
+    spending: SpendingConfig
 
 
 def load_config(path: Path = CONFIG_PATH) -> Config:
@@ -99,4 +143,29 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
         neo4j=Neo4jConfig(**raw["neo4j"]),
         dataset=DatasetConfig(**{**dataset, "path": ROOT / dataset["path"]}),
         llm=LLMConfig(**raw["llm"]),
+        judge_model=raw["judge_model"],
+        spending=_spending(raw["spending"]),
     )
+
+
+def _spending(raw: dict[str, Any]) -> SpendingConfig:
+    plan = raw["plan"]
+    tokens = {
+        key: ExpectedTokens(**plan[key]) for key in ("tokens_per_answer", "tokens_per_judge_call")
+    }
+    return SpendingConfig(
+        max_spend_usd=_exact(raw["max_spend_usd"]),
+        batch_price_times=_exact(raw["batch_price_times"]),
+        prices={model: _price(price) for model, price in raw["prices"].items()},
+        plan=PlanConfig(**{**plan, **tokens}),
+    )
+
+
+def _price(raw: dict[str, Any]) -> Price:
+    exact = {key: _exact(value) for key, value in raw.items() if key != "long_prompt_over"}
+    return Price(**exact, long_prompt_over=raw.get("long_prompt_over"))
+
+
+def _exact(number: float) -> Decimal:
+    """The number as it is written in config.yaml: 0.1, not 0.1000000000000000055."""
+    return Decimal(str(number))
