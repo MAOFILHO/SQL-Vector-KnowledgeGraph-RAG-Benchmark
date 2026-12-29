@@ -11,6 +11,7 @@ from typing import Any
 import psycopg
 from neo4j.exceptions import DriverError, Neo4jError
 
+from src.arms.arm import EngineNotIdle
 from src.arms.kg import kg_arm
 from src.arms.llm import Block, FakeLLM, Request, call_tool
 from src.arms.sql import sql_arm
@@ -105,6 +106,8 @@ def show_calls(attempt: Attempt) -> None:
         if call.result_cut:
             at_least = "at least " if call.original_length_at_least else ""
             print(f"(Original length: {at_least}{call.original_length:,} characters)")
+        if call.waiting_ms:
+            print(f"(Waited {call.waiting_ms / 1000:.1f} s for the database, not counted)")
         print()
 
 
@@ -145,5 +148,7 @@ if __name__ == "__main__":
         ask(load_config(), SAVED)
     except psycopg.Error as error:
         sys.exit(f"Could not use Postgres. Try `make up`, then `make load`.\n{error}")
+    except EngineNotIdle as error:
+        sys.exit(f"Stopped. The answers so far are saved in\n{SAVED}\n{error}")
     except (DriverError, Neo4jError) as error:
         sys.exit(f"Could not use Neo4j. Try `make up`, then `make load`.\n{error}")

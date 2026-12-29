@@ -16,6 +16,7 @@ neo4j:
   user: neo4j # Community has one user; the arms get read access only
   password: benchmark_admin
   arms_timeout_seconds: 30
+  idle_wait_seconds: 120 # how long to wait for a search that goes on after its limit
 
 llm: # the same for every arm
   arm_model: claude-haiku-5-5

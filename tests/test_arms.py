@@ -13,13 +13,13 @@ from typing import Any
 import pytest
 from neo4j import Query
 
-from src.arms.arm import Answer, Arm, ToolCall
+from src.arms.arm import Answer, Arm, EngineNotIdle, ToolCall
 from src.arms.kg import kg_arm
 from src.arms.llm import LLM, FakeLLM, Request, Step, call_tool
 from src.arms.sql import sql_arm
 from src.arms.vector import vector_arm
 from src.ask import CYPHER, EXAMPLE, ask
-from src.attempts import Attempts
+from src.attempts import Attempts, Question, run_attempts
 from src.config import Config, load_config
 from src.load.neo4j import admin_session
 from src.load.normalise import Facts
@@ -183,24 +183,95 @@ def test_a_long_cypher_result_is_cut_and_measured(loaded: Config) -> None:
 
 
 def test_the_server_time_limit_is_a_failed_call(loaded: Config) -> None:
-    slow = "UNWIND range(1, 1000000000) AS a UNWIND range(1, 1000) AS b RETURN count(*)"
     # The arm waits longer than the server here, so the server must stop it.
     patient = replace(loaded, neo4j=replace(loaded.neo4j, arms_timeout_seconds=30))
-    calls = cypher(patient, slow, "RETURN 7 AS n")
+    calls = cypher(patient, SLOW, "RETURN 7 AS n")
     assert calls[0].failed and calls[0].ms < 15_000
     assert "7" in calls[1].result
 
 
-def test_a_path_search_that_ignores_the_server_limit_is_cut_off(loaded: Config) -> None:
-    search = """MATCH (a:Company), (b:Company)
-        WHERE a.name STARTS WITH 'LOCKHEED' AND toLower(b.name) CONTAINS 'cheniere'
-        MATCH p = SHORTEST 1 (a)(()-[r:INSIDER_OF WHERE r.is_director]-())+(b)
-        RETURN length(p)"""
-    short = replace(loaded, neo4j=replace(loaded.neo4j, arms_timeout_seconds=1))
-    calls = cypher(short, search, "RETURN 7 AS n")
-    assert calls[0].failed and "limit of 1 seconds" in calls[0].result
-    assert calls[0].ms < 3_000
-    assert not calls[1].failed and "7" in calls[1].result
+RUNAWAY = """MATCH (a:Company), (b:Company)
+    WHERE a.name STARTS WITH 'LOCKHEED' AND toLower(b.name) CONTAINS 'cheniere'
+    MATCH p = SHORTEST 1 (a)(()-[r:INSIDER_OF WHERE r.is_director]-())+(b)
+    RETURN length(p)"""
+SLOW = "UNWIND range(1, 1000000000) AS a UNWIND range(1, 1000) AS b RETURN count(*)"
+
+
+def with_limits(config: Config, seconds: int, idle_wait: int = 120) -> Config:
+    neo4j = replace(config.neo4j, arms_timeout_seconds=seconds, idle_wait_seconds=idle_wait)
+    return replace(config, neo4j=neo4j)
+
+
+def test_no_query_starts_until_a_search_that_ignores_the_limit_has_ended(loaded: Config) -> None:
+    still_running: list[Any] = []
+
+    def next_query(request: Request) -> list[dict[str, Any]]:
+        with admin_session(loaded.neo4j) as session:
+            found = session.run("SHOW TRANSACTIONS YIELD currentQuery RETURN currentQuery")
+            still_running.extend(text for [text] in found.values() if "SHORTEST" in text)
+        return call_tool("run_cypher", {"query": "RETURN 7 AS n"})(request)
+
+    # Earlier than about 2 seconds the search has not reached the part that cannot be stopped.
+    # Planning it first keeps that so on a busy machine.
+    cypher(loaded, f"EXPLAIN {RUNAWAY}")
+    llm = FakeLLM([call_tool("run_cypher", {"query": RUNAWAY}), next_query, DONE])
+    with kg_arm(with_limits(loaded, 3), llm) as arm:
+        answer = arm.answer("Which one?")
+    first, second = answer.calls
+    assert first.failed
+    # The search takes about 30 seconds more, which counts in no time measure.
+    assert first.waiting_ms > 10_000
+    assert first.ms < 5_000 and answer.db_ms < 6_000 and answer.total_ms < 7_000
+    assert still_running == []
+    assert not second.failed and second.waiting_ms == 0
+
+
+def test_a_run_stops_if_neo4j_stays_busy_and_keeps_the_saved_answers(
+    loaded: Config, tmp_path: Path
+) -> None:
+    path = tmp_path / "attempts.jsonl"
+    questions = [Question("q1", "One?", ["1"]), Question("q2", "Two?", ["1"])]
+    with admin_session(loaded.neo4j) as session:
+
+        def cut_off_while_busy(request: Request) -> list[dict[str, Any]]:
+            session.begin_transaction().run("RETURN 'somebody else'").consume()
+            return call_tool("run_cypher", {"query": SLOW})(request)
+
+        llm = FakeLLM([DONE, cut_off_while_busy])
+        with kg_arm(with_limits(loaded, 1, idle_wait=1), llm) as arm:
+            with pytest.raises(EngineNotIdle, match="busy after 1 seconds"):
+                run_attempts(questions, [arm], 1, Attempts(path))
+    assert [a.question_id for a in Attempts(path).all()] == ["q1"]
+
+
+@pytest.mark.parametrize(
+    ("query", "name"),
+    [
+        ("MATCH (x:Insidr) RETURN x", "Insidr"),
+        ("MATCH (:Insider)-[:SITS_ON]->(c) RETURN c", "SITS_ON"),
+        ("MATCH (c:Company) RETURN c.nam LIMIT 1", "nam"),
+        ("MATCH (a:Insider), (b:Insider) RETURN a.name, b.nam", "nam"),  # a cut result
+    ],
+)
+def test_a_misspelled_name_gives_a_warning_with_the_result(
+    loaded: Config, query: str, name: str
+) -> None:
+    llm = FakeLLM([call_tool("run_cypher", {"query": query}), DONE])
+    with kg_arm(loaded, llm) as arm:
+        [call] = arm.answer("Which one?").calls
+    assert not call.failed
+    [sent] = llm.requests[1].messages[-1]["content"]
+    assert f"`{name}` does not exist" in sent["content"] and "Calls left: 2" in sent["content"]
+
+
+def test_a_misspelled_name_in_a_query_that_is_cut_off_gives_its_warning(loaded: Config) -> None:
+    [call] = cypher(with_limits(loaded, 1), f"MATCH (x:Insider) WITH max(x.nam) AS y {SLOW}")
+    assert call.failed and "`nam` does not exist" in call.result
+
+
+def test_a_right_query_gets_no_warning(loaded: Config) -> None:
+    [call] = cypher(loaded, "MATCH (c:Company) RETURN c.fiscal_year_end LIMIT 1")
+    assert "does not exist" not in call.result
 
 
 def test_rows_that_came_before_the_time_limit_still_count(loaded: Config) -> None:

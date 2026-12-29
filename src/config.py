@@ -45,6 +45,7 @@ class Neo4jConfig:
     user: str
     password: str
     arms_timeout_seconds: int
+    idle_wait_seconds: int  # after a cut-off, before the run stops
     project: str = "sql-vector-kg-benchmark"  # Docker Compose project; tests use their own
 
     def __post_init__(self) -> None:

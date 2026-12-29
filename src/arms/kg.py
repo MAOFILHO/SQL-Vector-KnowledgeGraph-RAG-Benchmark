@@ -1,17 +1,29 @@
 """The kg arm: the LLM writes Cypher for the Neo4j graph."""
 
 import asyncio
+import logging
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
+from uuid import uuid4
 
-from neo4j import READ_ACCESS, AsyncGraphDatabase, AsyncSession, Record
+from neo4j import READ_ACCESS, AsyncGraphDatabase, AsyncSession, Query, Record, ResultSummary
 from neo4j.exceptions import DriverError, Neo4jError
 from neo4j.graph import Node, Path, Relationship
 
-from src.arms.arm import Arm, QueryFailed, Result, Tool, finish, format_rows, query_text
+from src.arms.arm import (
+    Arm,
+    EngineNotIdle,
+    QueryFailed,
+    Result,
+    Tool,
+    finish,
+    format_rows,
+    query_text,
+)
 from src.arms.llm import LLM
 from src.config import Config, LLMConfig, Neo4jConfig
 from src.load.neo4j import address
@@ -48,6 +60,13 @@ cik and owner_cik are numbers. Compare names with toLower(...) CONTAINS.
 GROUP_ROWS = 100
 GROUP_SECONDS = 0.01
 
+IDLE_CHECK_SECONDS = 0.25
+WATCH = "watch"  # the tag of our own look at what is running
+
+# Unknown label, link type and property. The LLM gets these warnings, so the driver need not log them.
+UNKNOWN_NAMES = {"01N50", "01N51", "01N52"}
+logging.getLogger("neo4j.notifications").setLevel(logging.ERROR)
+
 
 @contextmanager
 def kg_arm(config: Config, llm: LLM) -> Iterator[Arm]:
@@ -59,6 +78,7 @@ def kg_arm(config: Config, llm: LLM) -> Iterator[Arm]:
 
         try:
             database.check()
+            database.wait_until_idle()  # an interrupted run can leave a search behind
             tool = Tool(
                 name="run_cypher",
                 description="Run one read-only Cypher statement and get its rows.",
@@ -78,12 +98,12 @@ class _ReadOnlyNeo4j:
     """Runs each query in its own read session, with a time limit on this side too.
 
     Some path searches ignore the server's limit while they run. The async driver can drop
-    the connection in the middle of a query, which the normal one cannot do.
-    Never pass a timeout with a query: it would replace the server's limit.
+    the connection in the middle of a query, which the normal one cannot do. Such a search
+    goes on in the server even then, so nothing else may run until it has ended.
     """
 
     def __init__(self, config: Neo4jConfig, limits: LLMConfig, runner: asyncio.Runner) -> None:
-        self._seconds = config.arms_timeout_seconds
+        self._config = config
         self._limits = limits
         self._runner = runner
         self._driver = AsyncGraphDatabase.driver(
@@ -94,83 +114,180 @@ class _ReadOnlyNeo4j:
         """Connect now. Fails if the database is not there."""
         self._runner.run(self._driver.verify_connectivity())
 
+    def wait_until_idle(self) -> None:
+        self._runner.run(self._until_idle())
+
     def close(self) -> None:
         self._runner.run(self._driver.close())
 
     def run(self, query: str) -> Result:
-        deadline = time.monotonic() + self._seconds
-        session = self._driver.session(default_access_mode=READ_ACCESS)
+        running = _Running(self._session(), self._config.arms_timeout_seconds)
         try:
-            columns, records = self._runner.run(self._start(session, query, deadline))
+            columns = self._runner.run(running.start(query))
             result = format_rows(
                 columns,
-                self._rows(records, deadline),
+                self._rows(running),
                 self._limits.max_result_characters,
                 self._limits.max_measured_characters,
             )
-        except BaseException as failed:
-            self._runner.run(_close(session))
-            if isinstance(failed, QueryFailed) and isinstance(failed.__cause__, DriverError):
-                self.check()  # fails if the database is gone, which is not the LLM's mistake
+        except QueryFailed as failed:
+            self._runner.run(running.close(read_warnings=False))
+            waiting_ms = self._settle(running, query)
+            message = _with_warnings(str(failed), running.warnings)
+            raise QueryFailed(message, waiting_ms) from failed
+        except BaseException:
+            self._runner.run(running.close(read_warnings=False))
             raise
-        return finish(result, lambda: self._runner.run(_close(session)))
+        result = finish(result, lambda: self._runner.run(running.close(read_warnings=True)))
+        waiting_ms = self._settle(running, query)
+        text = _with_warnings(result.text, running.warnings)
+        return replace(result, text=text, waiting_ms=waiting_ms)
 
-    async def _start(
-        self, session: AsyncSession, query: str, deadline: float
-    ) -> tuple[list[str], AsyncIterator[Record]]:
-        with _query_errors(self._seconds):
-            async with asyncio.timeout(deadline - time.monotonic()):
-                result = await session.run(query)
-                return list(result.keys()), aiter(result)
+    def _session(self) -> AsyncSession:
+        return self._driver.session(default_access_mode=READ_ACCESS)
 
-    def _rows(self, records: AsyncIterator[Record], deadline: float) -> Iterator[list[Any]]:
-        ready: deque[Record] = deque()
+    def _rows(self, running: "_Running") -> Iterator[list[Any]]:
         more = True
         while more:
             error = None
             try:
-                more = self._runner.run(self._read_group(records, ready, deadline))
+                more = self._runner.run(running.read_group())
             except QueryFailed as failed:
                 error = failed
             # Rows that arrived before an error still count, as they do in Postgres.
-            while ready:
-                yield [_plain(value) for value in ready.popleft().values()]
+            while running.ready:
+                yield [_plain(value) for value in running.ready.popleft().values()]
             if error:
                 raise error
 
-    async def _read_group(
-        self, records: AsyncIterator[Record], ready: deque[Record], deadline: float
-    ) -> bool:
+    def _settle(self, running: "_Running", query: str) -> float:
+        """After a dropped connection, end the query in the server too. Returns the time spent."""
+        if not running.dropped:
+            return 0
+        start = time.perf_counter()
+        self.check()  # fails if the database is gone, which is not the LLM's mistake
+        self._runner.run(self._terminate(running.tag))
+        self._runner.run(self._until_idle())
+        running.warnings = self._runner.run(self._warnings_without_running(query))
+        return (time.perf_counter() - start) * 1000
+
+    async def _terminate(self, tag: str) -> None:
+        """Only our own query, never one of somebody else."""
+        async with self._session() as session:
+            result = await session.run(
+                """SHOW TRANSACTIONS YIELD transactionId, metaData WHERE metaData.tag = $tag
+                   TERMINATE TRANSACTIONS transactionId YIELD message RETURN message""",
+                tag=tag,
+            )
+            await result.consume()
+
+    async def _until_idle(self) -> None:
+        """Wait until the server runs nothing else. A terminated search can take a while to end."""
+        limit = self._config.idle_wait_seconds
+        others: list[str] = []
+        try:
+            async with asyncio.timeout(limit), self._session() as session:
+                while others := await _other_queries(session):
+                    await asyncio.sleep(IDLE_CHECK_SECONDS)
+        except TimeoutError as error:
+            raise EngineNotIdle(
+                f"Neo4j is still busy after {limit} seconds of waiting, and that would slow down "
+                f"the next queries. Still running: {'; '.join(others) or 'unknown'}"
+            ) from error
+
+    async def _warnings_without_running(self, query: str) -> list[str]:
+        """EXPLAIN gives the same warnings as the query, whose own were lost."""
+        try:
+            async with self._session() as session:
+                result = await session.run(f"EXPLAIN {query}")
+                return _unknown_names(await result.consume())
+        except (Neo4jError, DriverError):
+            return []
+
+
+class _Running:
+    """One query, from its start until its session is closed."""
+
+    def __init__(self, session: AsyncSession, seconds: int) -> None:
+        self.tag = uuid4().hex  # to find the query in the server again
+        self.ready: deque[Record] = deque()
+        self.warnings: list[str] = []
+        self.dropped = False  # the connection was lost or cut, so the server may still be busy
+        self._session = session
+        self._seconds = seconds
+        self._deadline = time.monotonic() + seconds
+
+    async def start(self, query: str) -> list[str]:
+        """Returns the column names."""
+        with self._query_errors():
+            async with asyncio.timeout(self._deadline - time.monotonic()):
+                # Never pass a timeout here: it would replace the server's limit.
+                self._result = await self._session.run(Query(query, metadata={"tag": self.tag}))
+                self._records = aiter(self._result)
+                return list(self._result.keys())
+
+    async def read_group(self) -> bool:
         """Add the next rows to `ready`. False if there are no more."""
         start = time.monotonic()
-        with _query_errors(self._seconds):
-            async with asyncio.timeout(deadline - start):
-                while len(ready) < GROUP_ROWS and time.monotonic() - start < GROUP_SECONDS:
+        with self._query_errors():
+            async with asyncio.timeout(self._deadline - start):
+                while len(self.ready) < GROUP_ROWS and time.monotonic() - start < GROUP_SECONDS:
                     try:
-                        ready.append(await anext(records))
+                        self.ready.append(await anext(self._records))
                     except StopAsyncIteration:
                         return False
         return True
 
+    async def close(self, read_warnings: bool) -> None:
+        """Leave the rest of a cut result unread. Drops the connection if that takes too long."""
+        try:
+            async with asyncio.timeout(1):
+                if read_warnings and not self.dropped:
+                    self.warnings = _unknown_names(await self._result.consume())
+                await self._session.close()
+        except (TimeoutError, Neo4jError, DriverError):
+            self._session.cancel()
+            self.dropped = True
 
-@contextmanager
-def _query_errors(seconds: int) -> Iterator[None]:
-    try:
-        yield
-    except TimeoutError as error:
-        raise QueryFailed(f"The query was stopped at the limit of {seconds} seconds.") from error
-    except (Neo4jError, DriverError) as error:
-        cause = error.__cause__ if isinstance(error.__cause__, Neo4jError) else error
-        raise QueryFailed(str(cause)) from error
+    @contextmanager
+    def _query_errors(self) -> Iterator[None]:
+        try:
+            yield
+        except TimeoutError as error:
+            self.dropped = True
+            message = f"The query was stopped at the limit of {self._seconds} seconds."
+            raise QueryFailed(message) from error
+        except Neo4jError as error:
+            raise QueryFailed(str(error)) from error
+        except DriverError as error:
+            self.dropped = True
+            raise QueryFailed(str(error)) from error
 
 
-async def _close(session: AsyncSession) -> None:
-    """Leave the rest of a cut result unread. Drops the connection if that takes too long."""
-    try:
-        async with asyncio.timeout(1):
-            await session.close()
-    except (TimeoutError, Neo4jError, DriverError):
-        session.cancel()
+async def _other_queries(session: AsyncSession) -> list[str]:
+    result = await session.run(
+        Query(
+            """SHOW TRANSACTIONS YIELD currentQuery, metaData
+               WHERE coalesce(metaData.tag, '') <> $watch RETURN currentQuery""",
+            metadata={"tag": WATCH},
+        ),
+        watch=WATCH,
+    )
+    # An open transaction can be between two queries.
+    return [" ".join(str(row[0]).split())[:200] or "(no query)" for row in await result.values()]
+
+
+def _unknown_names(summary: ResultSummary) -> list[str]:
+    """The warnings about names that are not in the graph. SQL gives an error for these."""
+    return [
+        status.status_description
+        for status in summary.gql_status_objects
+        if status.gql_status in UNKNOWN_NAMES
+    ]
+
+
+def _with_warnings(text: str, warnings: Sequence[str]) -> str:
+    return "\n".join([text, *(f"({warning})" for warning in warnings)])
 
 
 def _plain(value: Any) -> Any:

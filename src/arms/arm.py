@@ -13,6 +13,14 @@ from src.config import LLMConfig
 class QueryFailed(Exception):
     """The LLM's query did not work. The message goes back to the LLM."""
 
+    def __init__(self, message: str, waiting_ms: float = 0) -> None:
+        super().__init__(message)
+        self.waiting_ms = waiting_ms
+
+
+class EngineNotIdle(Exception):
+    """An engine is still busy with an earlier query, so times would be wrong. Stops the run."""
+
 
 @dataclass(frozen=True)
 class Result:
@@ -22,6 +30,7 @@ class Result:
     length_at_least: bool = False  # measuring stopped early, so the real length may be longer
     measuring_ms: float = 0  # spent after the cut, to measure the length and drop the rest
     embedding_ms: float = 0  # spent before the query, to embed its text
+    waiting_ms: float = 0  # spent after a cut-off, until the engine was idle again
 
 
 @dataclass(frozen=True)
@@ -50,6 +59,7 @@ class ToolCall:
     ms: float  # the query and reading its rows up to the cut
     measuring_ms: float  # reading on after the cut; in neither `db_ms` nor `total_ms`
     embedding_ms: float = 0  # vector arm only; in `total_ms` but not in `db_ms`
+    waiting_ms: float = 0  # kg arm only, after a cut-off; in neither `db_ms` nor `total_ms`
 
 
 @dataclass(frozen=True)
@@ -127,7 +137,7 @@ class Arm:
             abstained=given["abstained"],
             tokens=Tokens(input_tokens, output_tokens),
             db_ms=sum(call.ms for call in calls),
-            total_ms=(time.perf_counter() - start) * 1000 - sum(c.measuring_ms for c in calls),
+            total_ms=(time.perf_counter() - start) * 1000 - sum(c.measuring_ms + c.waiting_ms for c in calls),
             model=reply.model,
             reply_cut_off=reply_cut_off,
             calls=calls,
@@ -172,7 +182,10 @@ class Arm:
                 raise QueryFailed(f"There is no tool named {name}.")
             result, failed = self._tools[name].run(arguments), False
         except QueryFailed as error:
-            result, failed = Result(str(error), cut=False, length=len(str(error))), True
+            text = str(error)
+            result = Result(text, cut=False, length=len(text), waiting_ms=error.waiting_ms)
+            failed = True
+        not_counted = result.measuring_ms + result.embedding_ms + result.waiting_ms
         return ToolCall(
             name=name,
             arguments=arguments,
@@ -181,9 +194,10 @@ class Arm:
             original_length=result.length,
             original_length_at_least=result.length_at_least,
             failed=failed,
-            ms=(time.perf_counter() - start) * 1000 - result.measuring_ms - result.embedding_ms,
+            ms=(time.perf_counter() - start) * 1000 - not_counted,
             measuring_ms=result.measuring_ms,
             embedding_ms=result.embedding_ms,
+            waiting_ms=result.waiting_ms,
         )
 
 
