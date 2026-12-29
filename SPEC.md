@@ -256,7 +256,7 @@ src/arms/      sql.py  vector.py  kg.py  router.py   (same interface)
 src/gold/      gold answers; must not import from src/arms or use a database
 src/score/     scoring and statistics
 src/speed/     speed track
-questions/     dev.jsonl  test.jsonl
+questions/     dev.jsonl  test.jsonl  questions.csv (both, for a person to read)
 results/       saved answers and tables
 data/          downloaded, gitignored
 references/    cloned repos and earlier scripts, gitignored

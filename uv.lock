@@ -1238,6 +1238,7 @@ dependencies = [
     { name = "duckdb" },
     { name = "matplotlib" },
     { name = "neo4j" },
+    { name = "networkx" },
     { name = "numpy" },
     { name = "pgvector" },
     { name = "psycopg", extra = ["binary"] },
@@ -1251,6 +1252,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-xdist" },
+    { name = "types-networkx" },
     { name = "types-pyyaml" },
 ]
 
@@ -1260,6 +1262,7 @@ requires-dist = [
     { name = "duckdb", specifier = ">=2.0.1" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "neo4j", specifier = ">=6.4.1" },
+    { name = "networkx", specifier = ">=3.7" },
     { name = "numpy", specifier = ">=2.6.0" },
     { name = "pgvector", specifier = ">=0.5.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.11" },
@@ -1273,6 +1276,7 @@ dev = [
     { name = "mypy", specifier = ">=2.5.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-xdist", specifier = ">=3.9.0" },
+    { name = "types-networkx", specifier = ">=3.7.0.20261229" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20261226" },
 ]
 
@@ -1427,6 +1431,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a7/94/0e9517ecedb99adc937b0515ee254aecc60015166a7067d47c65c3da9f51/typer-0.30.3.tar.gz", hash = "sha256:fff2bdd2c6e32764c61227ce9c3a631a94af0d049e8a4f01fef528ab5314b9b4", size = 214852, upload-time = "2026-12-28T18:27:25.384Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/db/cf/e122639bfa87cbd387039601dce7a14d1a72ca9cf1f66f9eeacd34dcb5c4/typer-0.30.3-py3-none-any.whl", hash = "sha256:f2d15aae126778b54fdd28ad795618b9c7d62df6b81ced20125ed9c77703e2cd", size = 124822, upload-time = "2026-12-28T18:27:24.2Z" },
+]
+
+[[package]]
+name = "types-networkx"
+version = "3.7.0.20261229"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/a1/b3/d158f12c4dec19b10e1d2c17de9998a2ff6f0be482d8a80ed6c6b9da9dc8/types_networkx-3.7.0.20261229.tar.gz", hash = "sha256:77e2ada979c7b728a3b0e58e0f57429cff00afd84786499e188b7e01e6473793", size = 79854, upload-time = "2026-12-29T08:54:15.059Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0b/c8/32c54d0177781cda44506426fa1028f1defd77ac742acc73946bb6ce962b/types_networkx-3.7.0.20261229-py3-none-any.whl", hash = "sha256:2a9dcd70ab96551b311abe0d41f14965af1e7f3d488fb18695132efe1fc69092", size = 169931, upload-time = "2026-12-29T08:54:14.207Z" },
 ]
 
 [[package]]
