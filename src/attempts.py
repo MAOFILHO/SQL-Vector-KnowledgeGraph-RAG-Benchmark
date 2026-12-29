@@ -4,6 +4,7 @@ import json
 import os
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -25,6 +26,7 @@ class Attempt:
     run: int
     correct: bool
     answer: Answer
+    paid_usd: str = "0"  # its real cost, exact. `Spending` checks its own total against these
 
 
 class AnyArm(Protocol):
@@ -44,6 +46,8 @@ class Paid(Protocol):
     def check_group(self, question_id: str, highest: Sequence[Sequence[Tokens]]) -> None: ...
 
     def start_answer(self) -> None: ...
+
+    def answer_usd(self) -> Decimal: ...
 
     def finish_answer(self) -> None: ...
 
@@ -106,7 +110,8 @@ def run_attempts(
                 paid.start_answer()
             answer = arm.answer(question.text)
             correct = is_correct(answer, question.gold)
-            saved.save(Attempt(question.question_id, arm.name, run, correct, answer))
+            usd = str(paid.answer_usd()) if paid else "0"
+            saved.save(Attempt(question.question_id, arm.name, run, correct, answer, usd))
             if paid:
                 paid.finish_answer()
     found = (saved.find(q.question_id, arm.name, run) for run, q in groups for arm in arms)

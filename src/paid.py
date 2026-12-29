@@ -4,7 +4,9 @@ Use `Claude` only inside a `PaidRun`. The judge sends batches, not single calls:
 `Spending.reserve` and `Spending.settle` itself.
 """
 
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
@@ -26,14 +28,29 @@ from src.spending import (
 )
 
 KEY = "BENCH_ANTHROPIC_API_KEY"
+RETRY_WAITS = (5, 10, 20, 40, 80)  # seconds. Longer if the API asks for it
+LONGEST_WAIT = 600  # seconds. If the API asks for more, the run stops
 
 
 class MissingKey(Exception):
     pass
 
 
-class NotBilled(Exception):
-    """The API refused the call, so it costs nothing."""
+class NotBilled(PaidCallsStopped):
+    """The API refused the call, so it costs nothing.
+
+    Anthropic bills "only for successful API calls", but also for a call that times out or loses
+    its connection on the way to success. So those are never `NotBilled`.
+    https://support.claude.com/en/articles/8977456 (read on 2026-12-29)
+    """
+
+
+class Busy(NotBilled):
+    """The API refused the call for now: too many calls (429), or overloaded (529)."""
+
+    def __init__(self, message: str, retry_after: float) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after  # seconds, 0 if the API did not say
 
 
 class CallLimitReached(PaidCallsStopped):
@@ -55,13 +72,13 @@ def read_key(path: Path = ROOT / ".env") -> str:
 
 
 class Claude:
-    """The real LLM. It never repeats a call by itself, because each one must be paid for."""
+    """The real LLM. It never repeats a call by itself: `PaidRun` does, where the money is counted."""
 
     def __init__(self, key: str, http_client: httpx2.Client | None = None) -> None:
         self._client = anthropic.Anthropic(
             api_key=key,
             base_url="https://api.anthropic.com",
-            max_retries=0,
+            max_retries=0,  # the SDK's own retries would be hidden from the spending total
             http_client=http_client,
         )
 
@@ -79,8 +96,8 @@ class Claude:
         try:
             message = cast(anthropic.types.Message, self._client.messages.create(**body))
         except anthropic.APIStatusError as error:
-            if error.status_code < 500 or error.status_code == 529:  # 529: too busy to start
-                raise NotBilled(f"The API refused the call ({error.status_code}): {error}") from error
+            if refused := _refusal(error):
+                raise refused from error
             raise
         usage = message.usage
         cached = (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
@@ -93,23 +110,72 @@ class Claude:
         )
 
 
+def _refusal(error: anthropic.APIStatusError) -> NotBilled | None:
+    """None: the call may have been billed."""
+    status = error.status_code
+    # A timeout can come with other status codes too.
+    if error.type == "timeout_error" or status == 408 or (status >= 500 and status != 529):
+        return None
+    message = f"The API refused the call ({status}): {error}"
+    headers = error.response.headers
+    wait = _seconds(headers.get("retry-after", ""))
+    # Anthropic's own monthly limit also gives a 429, but waiting does not help.
+    monthly_limit = "enforced_spend_limit_reached" in error.response.text
+    may_help = headers.get("x-should-retry") != "false" and not monthly_limit
+    if status in (429, 529) and may_help and wait <= LONGEST_WAIT:
+        return Busy(message, wait)
+    return NotBilled(message)
+
+
+def _seconds(header: str) -> float:
+    try:
+        return max(float(header), 0)
+    except ValueError:
+        return 0
+
+
 class PaidRun:
     """The LLM of every arm in one run. Give it to `run_attempts` too, for the other checks."""
 
     def __init__(
-        self, config: Config, spending: Spending, part: Part, llm: LLM, max_calls: int | None = None
+        self,
+        config: Config,
+        spending: Spending,
+        part: Part,
+        llm: LLM,
+        max_calls: int | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._config = config
         self._spending = spending
         self._part = part
         self._llm = llm
         self._max_calls = max_calls
+        self._sleep = sleep
         self._calls = 0
         self._paid = Decimal(0)
         self._answer_paid = Decimal(0)  # for the answer in progress
 
     def reply(self, request: Request) -> Reply:
-        """One paid call, if its highest possible cost fits in what is left."""
+        """One paid call. While the API is too busy to take it, wait and send it again."""
+        start = time.perf_counter()
+        for wait in (*RETRY_WAITS, None):
+            sent = time.perf_counter()
+            try:
+                reply = self._reply_once(request)
+            except Busy as busy:
+                if wait is None:
+                    raise NotBilled(
+                        f"Stopped: the API is still busy after {len(RETRY_WAITS)} retries. Start "
+                        f"again later. Saved answers are not paid for again. {busy}"
+                    ) from busy
+                self._sleep(max(wait, busy.retry_after))
+            else:
+                return replace(reply, waiting_ms=(sent - start) * 1000)
+        raise AssertionError("the last try returns or raises")
+
+    def _reply_once(self, request: Request) -> Reply:
+        """Send it, if its highest possible cost fits in what is left."""
         if self._calls == self._max_calls:
             raise CallLimitReached(f"Stopped after the number of calls that was asked for. {self.report()}")
         highest = Tokens(most_input_tokens(request), request.max_output_tokens)
@@ -154,6 +220,10 @@ class PaidRun:
 
     def start_answer(self) -> None:
         self._answer_paid = Decimal(0)
+
+    def answer_usd(self) -> Decimal:
+        """What the answer in progress has cost so far."""
+        return self._answer_paid
 
     def finish_answer(self) -> None:
         """Count a saved answer and its real cost, for the next estimate."""

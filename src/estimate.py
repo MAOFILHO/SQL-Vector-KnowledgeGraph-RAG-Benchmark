@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from src.arms.arm import Tokens
 from src.config import Config, ExpectedTokens, load_config
-from src.spending import SAVED, Part, Spending, cost, dollars
+from src.spending import SAVED, Part, Spending, SpendingRecordIncomplete, cost, dollars
 
 JUDGE = (Part.DEVELOPMENT_JUDGE, Part.TEST_JUDGE)
 
@@ -83,6 +83,11 @@ def show(config: Config, spending: Spending) -> None:
         )
     total = sum((row.usd for row in rows), Decimal(0))
     print(f"{'Total':<48}{f'${total:.2f}':>14}\n")
+    try:
+        spending.check_record()
+    except SpendingRecordIncomplete as incomplete:
+        print(f"WARNING: the money spent above is too low. {incomplete}")
+        return
     if total > left:
         print(f"It DOES NOT FIT: ${total - left:.2f} too much. Ask the owner before any paid run.")
     else:

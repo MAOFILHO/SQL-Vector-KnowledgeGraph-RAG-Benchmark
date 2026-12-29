@@ -1,7 +1,8 @@
 """Paid runs, with a fake LLM in place of the real one. Only the money rules are real."""
 
 import json
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -14,8 +15,22 @@ from src.arms.arm import Arm, Result, Tokens, Tool
 from src.arms.llm import FakeLLM, Reply, Request, Step, call_tool, most_input_tokens
 from src.attempts import Attempts, Question, run_attempts
 from src.config import Config, load_config
-from src.paid import CallLimitReached, Claude, EstimateTooHigh, MissingKey, PaidRun, read_key
-from src.spending import Part, PaidCallsStopped, Spending, SpendingLimitReached
+from src.paid import (
+    CallLimitReached,
+    Claude,
+    EstimateTooHigh,
+    MissingKey,
+    NotBilled,
+    PaidRun,
+    read_key,
+)
+from src.spending import (
+    PaidCallsStopped,
+    Part,
+    Spending,
+    SpendingLimitReached,
+    SpendingRecordIncomplete,
+)
 
 CONFIG = load_config()
 HAIKU = CONFIG.llm.arm_model
@@ -42,9 +57,23 @@ def limited_to(usd: str) -> Config:
     return replace(CONFIG, spending=replace(CONFIG.spending, max_spend_usd=Decimal(usd)))
 
 
-def paid_run(path: Path, llm: Any, config: Config = CONFIG, max_calls: int | None = None) -> PaidRun:
+def never(_: float) -> None:
+    raise AssertionError("this test should not wait")
+
+
+def paid_run(
+    path: Path,
+    llm: Any,
+    config: Config = CONFIG,
+    max_calls: int | None = None,
+    sleep: Callable[[float], None] = never,
+) -> PaidRun:
     saved = Spending(path / "spending.jsonl", config.spending)
-    return PaidRun(config, saved, Part.TUNING, llm, max_calls)
+    return PaidRun(config, saved, Part.TUNING, llm, max_calls, sleep)
+
+
+def spent(path: Path) -> Decimal:
+    return Spending(path / "spending.jsonl", CONFIG.spending).spent()
 
 
 def four_arms(paid: PaidRun, config: Config = CONFIG) -> list[Arm]:
@@ -167,7 +196,13 @@ def test_a_run_can_stop_after_a_number_of_calls_and_report_their_cost(tmp_path: 
 
 
 def test_every_kind_of_stop_can_be_caught_together() -> None:
-    for kind in (SpendingLimitReached, CallLimitReached, EstimateTooHigh):
+    for kind in (
+        SpendingLimitReached,
+        CallLimitReached,
+        EstimateTooHigh,
+        NotBilled,
+        SpendingRecordIncomplete,
+    ):
         assert issubclass(kind, PaidCallsStopped)
 
 
@@ -211,16 +246,28 @@ REPLY = {
 }
 
 
+Response = tuple[int, dict[str, str], dict[str, Any]]  # status, headers, the `error` fields
+OK: Response = (200, {}, {})
+
+
+def refusal(status: int, headers: dict[str, str] | None = None, **error: Any) -> Response:
+    return status, headers or {}, {"type": "x", "message": "no", **error}
+
+
 class Server:
-    def __init__(self, status: int = 200) -> None:
-        self.status = status
+    """Gives these responses in turn, and then the last one again and again."""
+
+    def __init__(self, *responses: Response) -> None:
+        self.responses = responses or (OK,)
         self.received: list[httpx2.Request] = []
 
     def client(self) -> httpx2.Client:
         def respond(request: httpx2.Request) -> httpx2.Response:
+            turn = min(len(self.received), len(self.responses) - 1)
             self.received.append(request)
-            error = {"type": "error", "error": {"type": "x", "message": "no"}}
-            return httpx2.Response(self.status, json=REPLY if self.status == 200 else error)
+            status, headers, error = self.responses[turn]
+            body = REPLY if status == 200 else {"type": "error", "error": error}
+            return httpx2.Response(status, json=body, headers=headers)
 
         return httpx2.Client(transport=httpx2.MockTransport(respond))
 
@@ -244,14 +291,145 @@ def test_the_real_client_uses_the_given_key_and_settings(monkeypatch: pytest.Mon
     assert (reply.model, reply.stop_reason) == ("claude-haiku-5-5", "tool_use")
 
 
-@pytest.mark.parametrize(("status", "counts"), [(429, False), (529, False), (400, False), (500, True)])
-def test_a_refused_call_is_free_and_never_sent_twice(
-    tmp_path: Path, status: int, counts: bool
-) -> None:
-    server = Server(status)
-    paid = paid_run(tmp_path, Claude("right", server.client()))
-    with pytest.raises(Exception, match=str(status)):
-        paid.reply(REQUEST)
+def test_a_refused_call_that_waiting_cannot_help_is_free_and_not_repeated(tmp_path: Path) -> None:
+    server = Server(refusal(400))
+    with pytest.raises(NotBilled, match="400"):
+        paid_run(tmp_path, Claude("right", server.client())).reply(REQUEST)
     assert len(server.received) == 1
-    spent = Spending(tmp_path / "spending.jsonl", CONFIG.spending).spent()
-    assert (spent > 0) is counts  # after a server error we cannot know, so it counts
+    assert spent(tmp_path) == 0
+
+
+# A busy API
+
+
+@pytest.mark.parametrize("status", [429, 529])
+def test_a_busy_api_is_asked_again_and_only_the_real_reply_costs_money(
+    tmp_path: Path, status: int
+) -> None:
+    waits: list[float] = []
+    server = Server(refusal(status), refusal(status), OK)
+    paid = paid_run(tmp_path, Claude("right", server.client()), max_calls=1, sleep=waits.append)
+    assert paid.reply(REQUEST).output_tokens == 500
+    assert len(server.received) == 3
+    assert waits == [5, 10]
+    assert spent(tmp_path) == Decimal("0.0003523")  # one call: 1,023 in and 500 out
+    assert "1 paid calls" in paid.report()
+
+
+def test_it_gives_up_after_five_retries_with_longer_waits(tmp_path: Path) -> None:
+    waits: list[float] = []
+    server = Server(refusal(529))
+    paid = paid_run(tmp_path, Claude("right", server.client()), sleep=waits.append)
+    with pytest.raises(NotBilled, match="still busy after 5 retries"):
+        paid.reply(REQUEST)
+    assert len(server.received) == 6
+    assert waits == [5, 10, 20, 40, 80]
+    assert spent(tmp_path) == 0
+
+
+def test_it_waits_at_least_as_long_as_the_api_asks(tmp_path: Path) -> None:
+    waits: list[float] = []
+    asks = (refusal(429, {"retry-after": seconds}) for seconds in ("30", "1", "nonsense"))
+    paid = paid_run(tmp_path, Claude("right", Server(*asks, OK).client()), sleep=waits.append)
+    paid.reply(REQUEST)
+    assert waits == [30, 10, 20]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        refusal(429, details={"error_code": "enforced_spend_limit_reached"}),
+        refusal(429, {"retry-after": "3600"}),
+        refusal(529, {"x-should-retry": "false"}),
+    ],
+)
+def test_it_stops_at_once_when_a_short_wait_cannot_help(tmp_path: Path, response: Response) -> None:
+    server = Server(response)
+    with pytest.raises(NotBilled):
+        paid_run(tmp_path, Claude("right", server.client())).reply(REQUEST)
+    assert len(server.received) == 1
+    assert spent(tmp_path) == 0
+
+
+@pytest.mark.parametrize(
+    "response", [refusal(500), refusal(504), refusal(408), refusal(429, type="timeout_error")]
+)
+def test_an_unknown_result_is_not_repeated_and_keeps_its_highest_cost(
+    tmp_path: Path, response: Response
+) -> None:
+    server = Server(response)
+    with pytest.raises(Exception, match=str(response[0])):
+        paid_run(tmp_path, Claude("right", server.client())).reply(REQUEST)
+    assert len(server.received) == 1
+    assert spent(tmp_path) >= Decimal("0.008")
+
+
+def test_a_timeout_is_not_repeated_and_keeps_its_highest_cost(tmp_path: Path) -> None:
+    received = []
+
+    def too_slow(request: httpx2.Request) -> httpx2.Response:
+        received.append(request)
+        raise httpx2.ReadTimeout("too slow", request=request)
+
+    client = httpx2.Client(transport=httpx2.MockTransport(too_slow))
+    with pytest.raises(Exception, match="timed out"):
+        paid_run(tmp_path, Claude("right", client)).reply(REQUEST)
+    assert len(received) == 1
+    assert spent(tmp_path) >= Decimal("0.008")
+
+
+def test_waiting_for_the_api_is_saved_but_in_no_time_of_the_arm(tmp_path: Path) -> None:
+    server = Server(refusal(529), refusal(529), OK)
+    client = Claude("right", server.client())
+    paid = paid_run(tmp_path, client, sleep=lambda _: time.sleep(0.3))
+    arm = four_arms(paid)[0]
+    [attempt] = run_attempts(QUESTIONS[:1], [arm], 1, Attempts(tmp_path / "attempts.jsonl"), paid)
+    assert attempt.answer.api_waiting_ms >= 600
+    assert attempt.answer.total_ms < 300
+    assert Attempts(tmp_path / "attempts.jsonl").all() == [attempt]
+
+
+# A spending record that does not cover the saved answers
+
+
+def test_paid_answers_are_saved_with_their_cost(tmp_path: Path) -> None:
+    ask(tmp_path, paid_run(tmp_path, Billed(output_tokens=2_000)))
+    costs = [Decimal(a.paid_usd) for a in Attempts(tmp_path / "attempts.jsonl").all()]
+    assert costs == [Decimal("0.001")] * 12
+
+
+@pytest.mark.parametrize("damage", ["missing", "empty", "older"])
+def test_no_paid_call_if_the_record_does_not_cover_the_saved_answers(
+    tmp_path: Path, damage: str
+) -> None:
+    ask(tmp_path, paid_run(tmp_path, Billed()), questions=QUESTIONS[:1])
+    record = tmp_path / "spending.jsonl"
+    older = b"".join(record.read_bytes().splitlines(keepends=True)[:3])  # one call of four
+    if damage == "missing":
+        record.unlink()
+    else:
+        record.write_bytes(older if damage == "older" else b"")
+    llm = Billed()
+    for _ in range(2):  # trying again does not help
+        with pytest.raises(SpendingRecordIncomplete, match="spending.jsonl"):
+            ask(tmp_path, paid_run(tmp_path, llm))
+    with pytest.raises(SpendingRecordIncomplete):  # nor does a batch for the judge
+        Spending(record, CONFIG.spending).reserve(Part.TEST_JUDGE, HAIKU, [Tokens(1, 1)], batch=True)
+    assert llm.requests == []
+
+
+def test_answers_saved_in_any_file_count_once(tmp_path: Path) -> None:
+    ask(tmp_path, paid_run(tmp_path, Billed()))
+    (tmp_path / "attempts").mkdir()
+    (tmp_path / "attempts" / "copy.jsonl").write_bytes((tmp_path / "attempts.jsonl").read_bytes())
+    paid_run(tmp_path, Billed()).reply(REQUEST)  # a copy of the answers is no problem
+    other = {"question_id": "q9", "paid_usd": "1"}
+    (tmp_path / "attempts" / "other.jsonl").write_text(json.dumps(other) + "\n")
+    with pytest.raises(SpendingRecordIncomplete):
+        paid_run(tmp_path, Billed()).reply(REQUEST)
+
+
+def test_free_answers_need_no_spending_record(tmp_path: Path) -> None:
+    free = [Arm("sql", "", [], Billed(), CONFIG.llm)]
+    run_attempts(QUESTIONS, free, 1, Attempts(tmp_path / "attempts.jsonl"))
+    paid_run(tmp_path, Billed()).reply(REQUEST)

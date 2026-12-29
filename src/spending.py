@@ -3,6 +3,9 @@
 Before a call, its highest possible cost is reserved. The real cost replaces the reservation
 afterwards. A reservation that never got a real cost, for example after a crash, keeps counting
 at its highest cost, because the call may have been billed.
+
+Every saved answer or verdict that was paid for holds its cost as `paid_usd`. If those add up to
+more than this total, the total is wrong, and no paid call is made.
 """
 
 import fcntl
@@ -42,6 +45,10 @@ class SpendingLimitReached(PaidCallsStopped):
     pass
 
 
+class SpendingRecordIncomplete(PaidCallsStopped):
+    pass
+
+
 @dataclass
 class Reservation:
     part: Part
@@ -73,7 +80,10 @@ def cost(config: SpendingConfig, model: str, tokens: Tokens, batch: bool = False
 
 
 class Spending:
-    """Several programs can use the same file at once. Each sees what the others spend."""
+    """Several programs can use the same file at once. Each sees what the others spend.
+
+    The saved answers are the other .jsonl files in the same folder and the folders in it.
+    """
 
     def __init__(self, path: Path, config: SpendingConfig) -> None:
         self.config = config
@@ -82,6 +92,7 @@ class Spending:
         self._reservations: dict[str, Reservation] = {}
         self._answered: list[Answered] = []
         self._spent = Decimal(0)
+        self._checked = False
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._up_to_date():
             pass
@@ -117,6 +128,9 @@ class Spending:
 
         Send nothing before this returns. Keep the ID with a batch, to settle it later.
         """
+        if not self._checked:
+            self.check_record()
+            self._checked = True
         usd = sum((cost(self.config, model, tokens, batch) for tokens in highest), Decimal(0))
         with self._up_to_date() as file:
             left = self.config.max_spend_usd - self._spent
@@ -161,6 +175,25 @@ class Spending:
                 output_tokens=sum(tokens.output for tokens in billed),
             )
         return usd
+
+    def check_record(self) -> None:
+        """Compare the total with what the saved answers cost."""
+        answers = self._cost_of_saved_answers()  # first, because another program may be adding some
+        total = self.spent()
+        if answers > total:
+            raise SpendingRecordIncomplete(
+                f"No paid call is made, because the spending record is missing or incomplete. "
+                f"The saved answers in {self._path.parent} cost {dollars(answers)}, but the record "
+                f"holds only {dollars(total)}. Restore this file from a backup: {self._path}"
+            )
+
+    def _cost_of_saved_answers(self) -> Decimal:
+        lines: set[bytes] = set()  # so that a copy of a file does not count twice
+        for path in self._path.parent.rglob("*.jsonl"):
+            if path != self._path:
+                content = path.read_bytes()
+                lines.update(content[: content.rfind(b"\n") + 1].splitlines())
+        return sum((Decimal(json.loads(line).get("paid_usd", "0")) for line in lines), Decimal(0))
 
     def record_answer(self, part: Part, model: str, usd: Decimal) -> None:
         """An arm finished an answer, for this much in all. Only for estimates."""

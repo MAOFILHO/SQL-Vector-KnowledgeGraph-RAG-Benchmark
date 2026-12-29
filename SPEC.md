@@ -150,7 +150,7 @@ Use these three as unit tests for the gold-answer code. Do not use them as test 
 | Abstained | Said "not in the data" when an answer exists |
 | Reply cut off | A reply hit the output token limit, so there is no final answer. The question is not solved, but the attempt is marked and reported separately, never as an ordinary wrong answer |
 | Result cut | How often a query result was longer than 12,000 characters, per arm and question type |
-| Time | Total time, and database time alone. The vector arm embeds each query before it searches: that time is in the total, not in the database time, and is also saved on its own |
+| Time | Total time, and database time alone. Waiting for a busy API is saved on its own (`api_waiting_ms`) and is in neither. The vector arm embeds each query before it searches: that time is in the total, not in the database time, and is also saved on its own |
 | Cost | Input and output tokens per question |
 | Build effort | Load time and storage per arm |
 
@@ -238,6 +238,9 @@ Each milestone works end to end before the next one starts, with one exception: 
 - `make estimate` prints the expected cost at the current model price. Show it to the owner at each cost approval in section 8.
 - `max_spend_usd` in `config.yaml` is a total for the whole project, not per run. Default: 10. It covers tuning, the test run and the judge together, for all arms including the router.
 - Record the cost of every paid call in one saved running total that survives restarts. All paid calls stop when the total reaches the limit. A batch cannot be stopped at an exact cost, so before sending one, check that its highest possible cost fits in what is left.
+- The total is in `results/spending.jsonl`, which is not in git. Every saved paid answer or judge verdict also holds its own cost, as `paid_usd`. If the record is missing, or its total is lower than the cost of the saved answers, make no paid call and tell the owner.
+- **Busy API.** If the API refuses a call because of rate limits (429) or overload (529), wait and send it again, up to 5 times: after 5, 10, 20, 40 and 80 seconds, or longer if its `retry-after` header says so. Then stop the run. Also stop at once if the header asks for more than 10 minutes, if the API says not to retry, or if Anthropic's own monthly limit is reached, because waiting does not help then. A refused call costs nothing, so its reservation is released: Anthropic bills "only for successful API calls" ([help centre](https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-claude-api-usage), read on 2026-12-29).
+- **Unknown result.** After a timeout, a lost connection or a server error, do not send the call again, and keep its highest possible cost in the total: the same page says that a call that times out can still be charged. The automatic retries of the Anthropic SDK are off, so that no retry is hidden from the total.
 - Build this tracking and the hard stop before the first paid LLM call.
 - Before a paid run starts, compare its estimated cost with the money left. If it does not fit, stop and ask the owner.
 - Run all four arms on one question and repeat before moving to the next, so that if spending stops the run, every arm has answered the same questions. Start such a group only if the highest possible cost of all its unsaved attempts fits in what is left.
@@ -259,7 +262,7 @@ data/          downloaded, gitignored
 references/    cloned repos and earlier scripts, gitignored
 ```
 
-Every arm has one function: `answer(question) -> {answer, evidence_ids, abstained, tokens, db_ms, total_ms}`. The answer also holds `model`, `reply_cut_off` and `calls`: each tool call with its result, `result_cut`, `original_length`, `original_length_at_least` and time.
+Every arm has one function: `answer(question) -> {answer, evidence_ids, abstained, tokens, db_ms, total_ms}`. The answer also holds `model`, `reply_cut_off`, `api_waiting_ms` and `calls`: each tool call with its result, `result_cut`, `original_length`, `original_length_at_least` and time.
 
 ## 11. How to use the reference repos
 

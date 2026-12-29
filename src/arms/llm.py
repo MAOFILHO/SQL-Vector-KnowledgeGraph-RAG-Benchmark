@@ -26,6 +26,7 @@ class Reply:
     output_tokens: int
     model: str  # the model that really answered
     stop_reason: str  # "max_tokens" if the reply was cut off at the limit
+    waiting_ms: float = 0  # before this reply, while the API was too busy to take the request
 
 
 class LLM(Protocol):

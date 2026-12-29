@@ -82,3 +82,12 @@ def test_it_warns_when_the_rest_does_not_fit(
     show(CONFIG, now)
     assert "DOES NOT FIT" in capsys.readouterr().out
 
+
+def test_it_warns_when_the_record_does_not_cover_the_saved_answers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "attempts.jsonl").write_text('{"paid_usd": "1.25"}\n')
+    show(CONFIG, spending(tmp_path))
+    printed = capsys.readouterr().out
+    assert "WARNING" in printed and "$1.25" in printed
+    assert "It fits" not in printed

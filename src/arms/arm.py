@@ -73,6 +73,7 @@ class Answer:
     model: str
     reply_cut_off: bool  # a reply hit max_output_tokens, so there is no final answer
     calls: list[ToolCall]
+    api_waiting_ms: float = 0  # while the API was too busy; not in `total_ms`
 
 
 _STRINGS = {"type": "array", "items": {"type": "string"}}
@@ -112,6 +113,7 @@ class Arm:
         messages: list[dict[str, Any]] = [{"role": "user", "content": question}]
         calls: list[ToolCall] = []
         input_tokens = output_tokens = 0
+        api_waiting_ms = 0.0
         given: dict[str, Any] = {"answer": [], "evidence_ids": [], "abstained": False}
 
         # One reply for each call, and one for the final answer.
@@ -119,6 +121,7 @@ class Arm:
             reply = self._llm.reply(self._request(messages))
             input_tokens += reply.input_tokens
             output_tokens += reply.output_tokens
+            api_waiting_ms += reply.waiting_ms
             reply_cut_off = reply.stop_reason == "max_tokens"
             if reply_cut_off:
                 break  # what there is of it is unfinished, so none of it is used
@@ -137,16 +140,18 @@ class Arm:
                 {"role": "user", "content": results},
             ]
 
+        not_counted = api_waiting_ms + sum(call.measuring_ms + call.waiting_ms for call in calls)
         return Answer(
             answer=[] if given["abstained"] else given["answer"],
             evidence_ids=given["evidence_ids"],
             abstained=given["abstained"],
             tokens=Tokens(input_tokens, output_tokens),
             db_ms=sum(call.ms for call in calls),
-            total_ms=(time.perf_counter() - start) * 1000 - sum(c.measuring_ms + c.waiting_ms for c in calls),
+            total_ms=(time.perf_counter() - start) * 1000 - not_counted,
             model=reply.model,
             reply_cut_off=reply_cut_off,
             calls=calls,
+            api_waiting_ms=api_waiting_ms,
         )
 
     def highest_tokens(self, question: str) -> list[Tokens]:
