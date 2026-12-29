@@ -1,0 +1,23 @@
+# Run through `make up`, which fills in the values from config.yaml.
+name: sql-vector-kg-benchmark
+
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?use make up}
+      POSTGRES_USER: ${POSTGRES_USER:?use make up}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?use make up}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:?use make up}:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the temporary server used during first setup does not answer there.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres:

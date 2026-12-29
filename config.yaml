@@ -1,0 +1,24 @@
+# The database listens on this machine only (127.0.0.1), so these passwords are
+# not secrets. API keys never go here; they belong in .env.
+postgres:
+  port: 5434 # never 5432 or 5433: another project uses them
+  database: benchmark
+  admin_user: benchmark_admin
+  admin_password: benchmark_admin
+  arms_user: benchmark_arms # what the arms use; cannot write
+  arms_password: benchmark_arms
+  arms_timeout_seconds: 30
+
+dataset:
+  url: https://github.com/fakabbir/SEC-EDGAR-filings-dataset
+  commit: 4f25f3c8307d642a3801a7ce2b5a5a2f6fc8c772
+  path: data/sec-edgar
+  # Facts about that commit (SPEC section 3). `make load` fails if they differ.
+  expected_counts:
+    companies in companies.jsonl: 3554
+    filings: 5732
+    insider link rows: 76260
+    insiders: 37704
+    companies with insider links: 5161
+    subsidiaries: 3815
+    parent companies: 74

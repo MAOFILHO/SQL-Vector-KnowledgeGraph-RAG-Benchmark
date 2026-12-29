@@ -4,13 +4,22 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] uv pins Python 3.12 for this project. The Homebrew Python is not changed
-- [ ] Postgres uses the image and port in SPEC section 4; ports come from `config.yaml`, never 5432 or 5433
-- [ ] Setup downloads the dataset at the pinned commit if it is missing, and never changes an existing `data/`
-- [ ] Loaded counts match SPEC section 3, and `make load` fails with a clear message if they do not
-- [ ] Running `make load` twice gives the same result
-- [ ] Each `cik` has one name, chosen by the rule in SPEC section 3. Rows with blank names are kept
-- [ ] `auditors.jsonl` is not loaded
-- [ ] The arms' database user cannot write (tested), and its queries stop after 30 seconds
+- [x] uv pins Python 3.12 for this project. The Homebrew Python is not changed
+- [x] Postgres uses the image and port in SPEC section 4; ports come from `config.yaml`, never 5432 or 5433
+- [x] Setup downloads the dataset at the pinned commit if it is missing, and never changes an existing `data/`
+- [x] Loaded counts match SPEC section 3, and `make load` fails with a clear message if they do not
+- [x] Running `make load` twice gives the same result
+- [x] Each `cik` has one name, chosen by the rule in SPEC section 3. Rows with blank names are kept
+- [x] `auditors.jsonl` is not loaded
+- [x] The arms' database user cannot write (tested), and its queries stop after 30 seconds
+
+## Comments
+
+- 2026-12-28: Done. Notes for later tickets:
+  - `src/load/normalise.py` is the one step that every engine loads from.
+  - 2,604 of the 5,161 companies with insider links are not in `companies.jsonl`. They are loaded too, with no industry, so the `companies` table has 6,158 rows.
+  - Insiders also get one name per ID, by the same rule as companies (latest non-blank name).
+  - The "22 full names" in SPEC section 3 is the count when upper and lower case are ignored. With exact case it is 16.
+  - The 30-second limit is the default for the arms' user, and Postgres lets a user change it with `SET`. Ticket 04 should not let LLM-written SQL do that.

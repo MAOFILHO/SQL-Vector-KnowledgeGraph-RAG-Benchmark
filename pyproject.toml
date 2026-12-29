@@ -1,0 +1,29 @@
+[project]
+name = "sql-vector-kg-benchmark"
+version = "0.1.0"
+description = "SQL vs vector vs knowledge graph on one dataset"
+requires-python = "==3.12.*"
+dependencies = [
+    "psycopg[binary]>=3.3.11",
+    "pyyaml>=6.0.5",
+]
+
+[tool.uv]
+package = false
+python-preference = "only-managed"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+explicit_package_bases = true
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "types-pyyaml>=6.0.12.20261226",
+]
