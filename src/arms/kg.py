@@ -34,7 +34,7 @@ The data is in a Neo4j graph database. These are the nodes and their properties:
 Company(cik, name, sic, sic_description, fiscal_year_end, assistant_director)
   sic_description is the industry. fiscal_year_end is MMDD.
 Insider(owner_cik, name)
-  Names are mostly written as LAST FIRST MIDDLE. Two insiders can share a name.
+  Two insiders can share a name.
 Filing(accession_number, form_type, filing_date, period_of_report, acceptance_dt, file_number)
 Subsidiary(subsidiary_id, subsidiary_name, jurisdiction)
 Chunk(chunk_id, item_code, item_title, position, text)

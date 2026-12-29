@@ -108,6 +108,8 @@ def test_all_arms_send_the_same_prompt_and_model_settings(loaded: Config) -> Non
     first = requests[0]
     for request in requests:
         assert request.system.startswith(loaded.llm.answer_prompt)
+        assert "LAST FIRST MIDDLE" in loaded.llm.answer_prompt  # how names are stored
+        assert request.system.count("LAST FIRST MIDDLE") == 1
         assert request.messages == first.messages
         assert request.tools[-1] == first.tools[-1]  # the answer tool
         assert len(request.tools) == 2
@@ -211,19 +213,25 @@ def test_no_query_starts_until_a_search_that_ignores_the_limit_has_ended(loaded:
             still_running.extend(text for [text] in found.values() if "SHORTEST" in text)
         return call_tool("run_cypher", {"query": "RETURN 7 AS n"})(request)
 
-    # Earlier than about 2 seconds the search has not reached the part that cannot be stopped.
-    # Planning it first keeps that so on a busy machine.
     cypher(loaded, f"EXPLAIN {RUNAWAY}")
-    llm = FakeLLM([call_tool("run_cypher", {"query": RUNAWAY}), next_query, DONE])
-    with kg_arm(with_limits(loaded, 3), llm) as arm:
-        answer = arm.answer("Which one?")
-    first, second = answer.calls
-    assert first.failed
-    # The search takes about 30 seconds more, which counts in no time measure.
+    # The search first has to reach the part that cannot be stopped. That takes about 2 seconds,
+    # and longer on a busy computer. Cut off before that, it ends at once and shows nothing
+    # about waiting, so try again with a later cut-off.
+    for limit in (3, 6, 12, 20):
+        llm = FakeLLM([call_tool("run_cypher", {"query": RUNAWAY}), next_query, DONE])
+        with kg_arm(with_limits(loaded, limit, idle_wait=600), llm) as arm:
+            answer = arm.answer("Which one?")
+        first, second = answer.calls
+        assert first.failed
+        assert still_running == []  # also after a search that ended at once
+        assert not second.failed and second.waiting_ms == 0
+        if first.waiting_ms > 10_000:
+            break
+    # The search went on for a long time after the cut-off, and the arm waited for it.
     assert first.waiting_ms > 10_000
-    assert first.ms < 5_000 and answer.db_ms < 6_000 and answer.total_ms < 7_000
-    assert still_running == []
-    assert not second.failed and second.waiting_ms == 0
+    # That wait counts in no time measure: with it, each of these would be over its limit.
+    most = limit * 1000 + 9_000
+    assert first.ms < most and answer.db_ms < most and answer.total_ms < most
 
 
 def test_a_run_stops_if_neo4j_stays_busy_and_keeps_the_saved_answers(

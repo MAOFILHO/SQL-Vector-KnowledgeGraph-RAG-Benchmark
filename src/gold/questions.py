@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 
+from src.gold.names import FirmNames, IndustryNames, InsiderNames
 from src.gold.network import Network
 from src.gold.records import Records, clear_names, telling_words, words
 
@@ -41,7 +42,7 @@ class GoldQuestion:
 
 @dataclass(frozen=True)
 class Draft:
-    text: str
+    text: str | None  # None: the everyday name could mean two records, so do not ask this
     gold: list[int]
     rule: str
     gold_in_words: str
@@ -66,9 +67,18 @@ class Source:
     choose: random.Random
     companies: dict[int, str] = field(init=False)  # with a clear name
     insiders: dict[int, str] = field(init=False)  # with a clear name
+    everyday_company: Callable[[int], str | None] = field(init=False)
+    everyday_insider: Callable[[int], str | None] = field(init=False)
+    everyday_industry: Callable[[str], str | None] = field(init=False)
 
     def __post_init__(self) -> None:
-        self.companies = clear_names({k: c.name for k, c in self.records.companies.items()})
+        company_names = {k: c.name for k, c in self.records.companies.items()}
+        self.companies = clear_names(company_names)
+        self.everyday_company = FirmNames(company_names).of
+        self.everyday_insider = InsiderNames(self.records.insiders).of
+        self.everyday_industry = IndustryNames(
+            {c.sic_description for c in self.records.companies.values() if c.sic_description}
+        ).of
         same_start = Counter(words(name)[:2] for name in self.records.insiders.values() if name)
         self.insiders = {
             cik: name
@@ -98,6 +108,12 @@ class Source:
         )
 
 
+def _text(template: str, *names: str | None) -> str | None:
+    """Fill each {} with an everyday name. None if one of the names is not clear."""
+    known = [name for name in names if name]
+    return template.format(*known) if len(known) == len(names) else None
+
+
 # --- Lookup ---
 
 
@@ -106,8 +122,10 @@ def boards_of_a_director(s: Source) -> Iterator[Draft]:
         boards = sorted(s.records.boards.get(cik, ()))
         if 2 <= len(boards) <= 5 and s.named(boards):
             yield Draft(
-                f'In this dataset, which companies list the insider "{s.insiders[cik]}" '
-                "as a director?",
+                _text(
+                    "In this dataset, which companies list {} as a director?",
+                    s.everyday_insider(cik),
+                ),
                 boards,
                 SAME_SET,
                 "; ".join(map(s.company, boards)),
@@ -116,7 +134,10 @@ def boards_of_a_director(s: Source) -> Iterator[Draft]:
 
 
 def companies_of_a_shared_name(s: Source) -> Iterator[Draft]:
-    """Two insiders have this name. The answer needs the companies of both."""
+    """Two insiders have this name. The answer needs the companies of both.
+
+    The only questions with the exact stored name, because the name itself is the point.
+    """
     by_name: dict[str, list[int]] = defaultdict(list)
     starts: Counter[tuple[str, ...]] = Counter()
     for cik, name in sorted(s.records.insiders.items()):
@@ -131,7 +152,7 @@ def companies_of_a_shared_name(s: Source) -> Iterator[Draft]:
         companies = sorted(set().union(*(s.records.linked[cik] for cik in ciks)))
         if len(companies) == sum(len(s.records.linked[cik]) for cik in ciks) <= 6:
             yield Draft(
-                f'In this dataset, which companies have an insider named "{lower.title()}"? '
+                f'In this dataset, which companies have an insider named "{s.records.insiders[ciks[0]]}"? '
                 "If several insiders have this name, give the companies of all of them.",
                 companies,
                 SAME_SET,
@@ -148,8 +169,10 @@ def directors_of_a_company(s: Source) -> Iterator[Draft]:
         directors = sorted(s.records.directors.get(cik, ()))
         if 3 <= len(directors) <= 7 and s.named(directors):
             yield Draft(
-                "In this dataset, which people or firms are listed as a director of "
-                f"{s.companies[cik]}?",
+                _text(
+                    "In this dataset, which people or firms are listed as a director of {}?",
+                    s.everyday_company(cik),
+                ),
                 directors,
                 SAME_SET,
                 "; ".join(map(s.insider, directors)),
@@ -175,7 +198,10 @@ def holder_of_a_job(s: Source) -> Iterator[Draft]:
         holders = sorted({x.owner_cik for x in links})
         if len(holders) == 1 and {x.officer_title for x in links} == {job} and s.named(holders):
             yield Draft(
-                f'In this dataset, who has the officer title "{job}" at {s.companies[cik]}?',
+                _text(
+                    f'In this dataset, who has the officer title "{job}" at {{}}?',
+                    s.everyday_company(cik),
+                ),
                 holders,
                 SAME_SET,
                 s.insider(holders[0]),
@@ -191,6 +217,7 @@ def parent_of_a_subsidiary(s: Source) -> Iterator[Draft]:
     names = {x.subsidiary_id: x.subsidiary_name for x in s.records.subsidiaries}
     parents = {x.subsidiary_id: x.parent_cik for x in s.records.subsidiaries}
     clear = clear_names(names)
+    everyday = FirmNames(names).of
     by_parent: dict[int, list[int]] = defaultdict(list)
     for number, name in sorted(clear.items()):
         parent = s.records.companies[parents[number]].name or ""
@@ -203,9 +230,12 @@ def parent_of_a_subsidiary(s: Source) -> Iterator[Draft]:
             by_parent[parents[number]].append(number)
     for cik in s.shuffled(by_parent):
         if s.named([cik]):
-            name = names[s.choose.choice(by_parent[cik])]
+            subsidiary = everyday(s.choose.choice(by_parent[cik]))
             yield Draft(
-                f'In this dataset, which company lists "{name}" as one of its subsidiaries?',
+                _text(
+                    "In this dataset, which company lists {} as one of its subsidiaries?",
+                    subsidiary,
+                ),
                 [cik],
                 SAME_SET,
                 s.company(cik),
@@ -231,7 +261,10 @@ def companies_in_an_industry(s: Source) -> Iterator[Draft]:
         count = len(s.records.in_industry(industry))
         if count >= 8:
             yield _number(
-                f'In this dataset, how many companies are in the industry "{industry}"?',
+                _text(
+                    'In this dataset, how many companies are in the industry "{}"?',
+                    s.everyday_industry(industry),
+                ),
                 count,
                 "companies",
                 industry,
@@ -251,8 +284,11 @@ def people_at_a_company(s: Source) -> Iterator[Draft]:
         count = len(_members(s, role).get(cik, ()))
         if count >= 8:
             yield _number(
-                f"In this dataset, how many different people or firms are listed as {_a(role)} "
-                f"of {s.companies[cik]}?",
+                _text(
+                    "In this dataset, how many different people or firms are listed as "
+                    f"{_a(role)} of {{}}?",
+                    s.everyday_company(cik),
+                ),
                 count,
                 f"{role}s",
                 cik,
@@ -270,8 +306,11 @@ def largest_in_an_industry(s: Source) -> Iterator[Draft]:
             continue
         if s.named([winner]):
             yield Draft(
-                f'In this dataset, which company in the industry "{industry}" has the most '
-                f"different people or firms listed as {_a(role)}?",
+                _text(
+                    'In this dataset, which company in the industry "{}" has the most '
+                    f"different people or firms listed as {_a(role)}?",
+                    s.everyday_industry(industry),
+                ),
                 [winner],
                 SAME_SET,
                 f"{s.company(winner)}, with {len(members[winner])} {role}s",
@@ -315,7 +354,7 @@ def _a(role: str) -> str:
     return f"an {role}" if role == "officer" else f"a {role}"
 
 
-def _number(text: str, count: int, unit: str, about: int | str) -> Draft:
+def _number(text: str | None, count: int, unit: str, about: int | str) -> Draft:
     return Draft(text, [count], SAME_NUMBER, f"{count} {unit}", frozenset([about]))
 
 
@@ -338,10 +377,14 @@ def paths(hops: int) -> Callable[[Source], Iterator[Draft]]:
             path = s.network.a_shortest_path(start, end, s.choose)
             if s.named(path[::2]) and all(s.records.insiders[cik] for cik in path[1::2]):
                 yield Draft(
-                    f"In this dataset, what is a shortest chain from {s.companies[start]} to "
-                    f"{s.companies[end]}? Each step goes from a company to one of its directors, "
-                    "and from that director to another company with the same director. List every "
-                    "company and director on the chain, in order, with both ends.",
+                    _text(
+                        "In this dataset, what is a shortest chain from {} to {}? Each step goes "
+                        "from a company to one of its directors, and from that director to "
+                        "another company with the same director. List every company and director "
+                        "on the chain, in order, with both ends.",
+                        s.everyday_company(start),
+                        s.everyday_company(end),
+                    ),
                     path,
                     ANY_SHORTEST_PATH,
                     " -> ".join(
@@ -379,16 +422,15 @@ def write_questions(
     used: set[int | str] = set(NEVER_USE)
     chosen: dict[str, list[Draft]] = {"dev": [], "test": []}
     types: dict[str, list[str]] = {"dev": [], "test": []}
-    for kind in KINDS:
-        found: list[Draft] = []
-        for draft in kind.drafts(source):
-            if len(found) == kind.development + kind.test:
-                break
-            if not draft.uses & used:
-                used |= draft.uses
-                found.append(draft)
-        if len(found) < kind.development + kind.test:
-            raise ValueError(f"The data offers only {len(found)} questions of one {kind.type} kind.")
+    # First choose for all kinds, unclear names included. Replacing those afterwards, with other
+    # random numbers, leaves every other question as it was.
+    first = [_take(kind.drafts(source), kind.development + kind.test, used) for kind in KINDS]
+    source.choose = random.Random(f"{seed} replacements")
+    for kind, found in zip(KINDS, first, strict=True):
+        unclear = [place for place, draft in enumerate(found) if not draft.text]
+        clear = (draft for draft in kind.drafts(source) if draft.text)
+        for place, draft in zip(unclear, _take(clear, len(unclear), used), strict=True):
+            found[place] = draft
         for split, drafts in (
             ("dev", found[: kind.development]),
             ("test", found[kind.development :]),
@@ -401,6 +443,22 @@ def write_questions(
     )
 
 
+def _take(drafts: Iterable[Draft], count: int, used: set[int | str]) -> list[Draft]:
+    """The next drafts about companies and people that are not in `used` yet."""
+    found: list[Draft] = []
+    for draft in drafts:
+        # Checked here and not earlier: looking at one more draft uses random numbers, and the
+        # approved questions depend on that.
+        if len(found) == count:
+            break
+        if not draft.uses & used:
+            used |= draft.uses
+            found.append(draft)
+    if len(found) < count:
+        raise ValueError(f"The data offers only {len(found)} of {count} questions of one kind.")
+    return found
+
+
 def _numbered(split: str, drafts: list[Draft], types: list[str]) -> list[GoldQuestion]:
     questions = []
     for type_ in TYPES:
@@ -410,7 +468,7 @@ def _numbered(split: str, drafts: list[Draft], types: list[str]) -> list[GoldQue
             GoldQuestion(
                 question_id=f"{split}-{type_}-{number:02}",
                 type=type_,
-                text=draft.text,
+                text=draft.text or "",
                 gold=[str(item) for item in draft.gold],
                 rule=draft.rule,
                 gold_in_words=draft.gold_in_words,

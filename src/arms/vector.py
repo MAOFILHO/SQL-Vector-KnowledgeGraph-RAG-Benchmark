@@ -30,7 +30,7 @@ filing: <company> (CIK <cik>) filed a Form <type> on <date> for the period <date
 insider link: <insider> (owner CIK <cik>) is a director of <company> (CIK <cik>), according to
   a Form <type> filed on <date> for the period <date> with accession number <number>.
   Other roles are officer (<title>) and ten percent owner.
-  Names are mostly written as LAST FIRST MIDDLE. Two insiders can share a name.
+  Two insiders can share a name.
   The same fact can be in several passages, so count distinct insiders or companies.
 subsidiary: <name> is a subsidiary of <company> (CIK <cik>) with the jurisdiction given as
   <place>, according to the filing with accession number <number>.

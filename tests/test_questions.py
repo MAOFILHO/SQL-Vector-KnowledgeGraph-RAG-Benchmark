@@ -14,6 +14,7 @@ import pytest
 
 from src.config import ROOT
 from src.gold.files import save_questions
+from src.gold.names import FirmNames
 from src.gold.network import Network
 from src.gold.questions import (
     ANY_SHORTEST_PATH,
@@ -72,13 +73,18 @@ def test_wording(questions: list[GoldQuestion]) -> None:
     for q in questions:
         assert q.text.startswith("In this dataset, ")
         assert not banned.search(q.text), q.text
+        # Stored forms: "SKYWORKS SOLUTIONS, INC." and "/DE/". Only a shared name keeps its own.
+        if "an insider named" not in q.text:
+            stored = r"[A-Z]{4,} [A-Z]{2,}|\b(Inc|INC|CORP|LLC|Ltd)\b|/"
+            assert not re.search(stored, q.text.replace("8-K/A", "")), q.text
 
 
 def test_no_company_or_person_is_in_two_questions(
     records: Records, questions: list[GoldQuestion]
 ) -> None:
     """Neither in the text nor in the answer. Also covers the examples in the spec."""
-    by_name = {c.name: cik for cik, c in records.companies.items()}
+    everyday = FirmNames({cik: c.name for cik, c in records.companies.items()})
+    by_name = {everyday.of(cik): cik for cik in records.companies}
     seen: Counter[int] = Counter()
     for q in questions:
         used = set() if q.rule == SAME_NUMBER else {int(item) for item in q.gold}

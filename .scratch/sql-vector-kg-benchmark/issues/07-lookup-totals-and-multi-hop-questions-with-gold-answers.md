@@ -25,3 +25,8 @@
   - **Tickets 08 and 09:** add rows with their own `type` to the same two `.jsonl` files. `make questions` keeps them and writes the CSV again. New columns go in `COLUMNS` in `src/gold/files.py`.
   - The lists of subsidiaries also hold page headers and software names, so no question counts subsidiaries. Do not write one.
   - 22 names belong to two insiders. Only the ones that do not also look like a third insider's name are used, in 4 test questions and 1 development question.
+- 2026-12-29: The owner approved the gold answers and asked for everyday names in the questions. The rule is in SPEC section 5.
+  - `src/gold/names.py` writes the names and rejects any that could mean two records. **Tickets 08 and 09** should use it too.
+  - Two test questions had an unclear name and were replaced. All other gold answers are as approved, and all development questions kept theirs.
+  - Every arm is told how names are stored, in one sentence of `answer_prompt` in `config.yaml`. The **router (ticket 12)** gets it too if it uses that prompt.
+  - The Neo4j timing test in `tests/test_arms.py` now tries again with a later cut-off if a busy computer cuts the search off too early.

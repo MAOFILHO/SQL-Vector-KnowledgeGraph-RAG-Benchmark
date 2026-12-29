@@ -30,6 +30,9 @@ llm: # the same for every arm
     tools return, never your own knowledge. You have at most 3 tool calls, and
     a failed call counts, so put as much as you can in each one.
 
+    Insider names are usually stored as LAST FIRST MIDDLE, and company names may be in
+    capitals with endings such as INC or /DE/.
+
     Give the final answer with the `answer` tool:
     - answer: a list. For companies give the CIK, for insiders the owner CIK,
       one per item. For a path, list every company and insider on it in order.

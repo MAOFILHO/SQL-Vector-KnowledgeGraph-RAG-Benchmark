@@ -15,7 +15,7 @@ The data is in a Postgres 17 database. These are the tables:
 companies(cik, name, sic, sic_description, fiscal_year_end, assistant_director)
   sic_description is the industry. fiscal_year_end is MMDD.
 insiders(owner_cik, name)
-  Names are mostly written as LAST FIRST MIDDLE. Two insiders can share a name.
+  Two insiders can share a name.
 filings(accession_number, company_cik, form_type, filing_date, period_of_report,
         acceptance_dt, file_number)
 insider_links(accession_number, owner_cik, issuer_cik, relationship, is_officer,
