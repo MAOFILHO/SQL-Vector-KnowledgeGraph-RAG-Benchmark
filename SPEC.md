@@ -80,7 +80,7 @@ questions + gold answers -> runner -> saved answers -> scorer -> report
 
 | Part | Choice | Reason |
 |---|---|---|
-| Language | Python 3.12+ | The data, statistics and database tools are all available in it |
+| Language | Python 3.12, pinned for this project with uv. Do not change the Homebrew Python | The data, statistics and database tools are all available in it |
 | SQL + vector | `pgvector/pgvector:1.0.0-pg17` in Docker | One container serves two arms |
 | Ports | Set in `config.yaml`. Default: Postgres 5434, Neo4j 7474 and 7687. Never 5432 or 5433 | Another project on this machine uses 5432 and 5433 |
 | Graph | Neo4j Community in Docker, exact version pinned at setup | The earlier test could not include Neo4j; this closes that gap |
@@ -97,9 +97,9 @@ questions + gold answers -> runner -> saved answers -> scorer -> report
    - `kg`: nodes and links, plus chunk text with a Neo4j full-text index. No vector index.
 2. **Same chunks.** All arms use identical chunk text and chunk IDs.
 3. **Same effort.** Each arm gets the same answer prompt, a schema description of similar length, and at most 3 tool calls per question.
-4. **Same tuning.** Tune only on the 24 development questions. Freeze all prompts, including the router's, before the test questions run. Record the git commit of the freeze. If development scores are poor, ask the owner before the freeze about moving all arms to Claude Sonnet 5.6.
+4. **Same tuning.** Tune only on the 24 development questions. Until the freeze, tuning work must not open, print or search `questions/test.jsonl`, its gold answers, or the test rows of `questions.csv`. A test fails if the tuning command loads the test file. Freeze all prompts, including the router's, before the test questions run. Record the git commit of the freeze. If development scores are poor, ask the owner before the freeze about moving all arms to Claude Sonnet 5.6.
 5. **Same repair policy.** A failed query returns its error text to the LLM and uses one of the 3 calls.
-6. **Read-only access.** Database users for the arms cannot write. Each query has a 30-second limit.
+6. **Read-only access.** The Postgres user for the arms cannot write. Neo4j is set to read-only after loading with `server.databases.read_only`, and a test confirms that a write fails. Each query has a 30-second limit.
 
 The `kg` arm may use query templates as tools (`find_company`, `shortest_path`, `within_hops`) as well as free Cypher. If it does, the `sql` arm gets the same operations as SQL functions. Reason: a student project (`CodeAlekh/vector-vs-graph-rag`) reports about 10% accuracy with LLM-written Cypher, so a free-Cypher test alone would measure the LLM, not the graph.
 
@@ -178,7 +178,8 @@ The SEC network is sparse, so it cannot show where dense links hurt SQL. Use gen
 
 - Start from `references/bench_sparse.py` and `references/bench_dense.py`. They compare Postgres, DuckDB and Kuzu, and check that all answers match. Paths are hard-coded, so port them; do not run them as they are.
 - Replace Kuzu with Neo4j. The Kuzu project was archived in October 2025.
-- Sweep links per node (5, 10, 25, 50, 100) against hops (1–6).
+- Sweep links per node (5, 10, 25, 50, 100) against hops (1–6), with 20,000 nodes. Add one run with 200,000 nodes at 10 links per node, to match the earlier sparse test.
+- Use separate databases for the generated data. The benchmark databases stay loaded and read-only.
 - Write each query in two styles, simple and optimised. Earlier results changed by about 90× from style alone.
 - Limit each query to 60 seconds. Report a timeout as a timeout, never as a time. After one, skip deeper hops for that query style on that engine and link density, and mark them as skipped.
 - Stop all other Docker containers first, including the owner's other project. Ask before stopping them, and restart them afterwards.
@@ -188,7 +189,7 @@ Earlier result to confirm or reject with Neo4j: at 10 links per node Postgres wo
 
 ## 8. Milestones
 
-Each milestone works end to end before the next one starts.
+Each milestone works end to end before the next one starts, with one exception: milestone 6 (speed track) may start once both databases are loaded (ticket 2). Never run the speed track at the same time as the milestone 5 test run, because each would distort the other's times. Milestone 7 needs both milestones 5 and 6.
 
 | # | Build | What the user sees | Done when |
 |---|---|---|---|
