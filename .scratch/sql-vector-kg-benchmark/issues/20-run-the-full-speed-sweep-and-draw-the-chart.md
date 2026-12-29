@@ -22,3 +22,4 @@
   - The earlier result is confirmed in direction, not in size: at 100 links per node Neo4j is 3.9× faster than Postgres at 3 hops (not 13×) and 9.8× at 5 (not 56×). At 10 links Postgres wins through 3 hops and is about equal at 4.
   - No query timed out. Simple SQL ran out of space instead at 25 or more links per node.
   - The run was on battery power. Postgres had its default memory settings. The report should say both.
+- 2026-12-28: The owner approved the chart. Added `results/speed-summary.md` and `results/speed/nodes-reached.md`. Open question for the owner: Postgres and DuckDB had different memory limits, and which limit DuckDB hit is not known. Do not change the limits or run the sweep again without the owner's answer.
