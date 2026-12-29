@@ -22,4 +22,5 @@
   - 2,604 of the 5,161 companies with insider links are not in `companies.jsonl`. They are loaded too, with no industry, so the `companies` table has 6,158 rows.
   - Insiders also get one name per ID, by the same rule as companies (latest non-blank name).
   - The "22 full names" in SPEC section 3 is the count when upper and lower case are ignored. With exact case it is 16.
-  - The 30-second limit is the default for the arms' user, and Postgres lets a user change it with `SET`. Ticket 04 should not let LLM-written SQL do that.
+  - Every new arms connection (`connect_arms`) starts with the 30-second limit and read-only mode. Inside one connection, Postgres still lets SQL change the time limit with `SET`. Ticket 04 must stop LLM-written SQL from doing that.
+  - `name_normalized` in `subsidiaries.jsonl` is not loaded, because it is derived from the subsidiary name.

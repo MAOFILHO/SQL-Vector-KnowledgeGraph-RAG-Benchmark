@@ -80,6 +80,7 @@ def normalise(staging: Path) -> Facts:
     filing_rows = _read(staging / "filings.jsonl")
     link_rows = _read(staging / "owner_edges.jsonl")
     subsidiary_rows = _read(staging / "subsidiaries.jsonl")
+    _check_same_companies(company_rows, filing_rows)
 
     return Facts(
         companies=_companies(company_rows, link_rows),
@@ -110,6 +111,16 @@ def normalise(staging: Path) -> Facts:
 def _read(path: Path) -> list[Row]:
     with path.open(encoding="utf-8") as lines:
         return [json.loads(line) for line in lines]
+
+
+def _check_same_companies(company_rows: list[Row], filing_rows: list[Row]) -> None:
+    """Insider links can also create a company, which would hide a missing row."""
+    differ = {r["cik"] for r in company_rows} ^ {r["company_cik"] for r in filing_rows}
+    if differ:
+        raise ValueError(
+            "companies.jsonl and filings.jsonl must cover the same companies. "
+            f"{len(differ)} differ, for example cik {min(differ)}."
+        )
 
 
 def _latest_names(link_rows: Iterable[Row], id_key: str, name_key: str) -> dict[int, str | None]:

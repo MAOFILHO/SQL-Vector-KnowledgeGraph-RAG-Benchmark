@@ -27,5 +27,5 @@ if __name__ == "__main__":
         main()
     except psycopg.OperationalError as error:
         sys.exit(f"Could not use Postgres. Is it running? Try `make up`.\n{error}")
-    except (CountMismatch, DatasetError, FileNotFoundError, ValueError) as error:
+    except (psycopg.Error, CountMismatch, DatasetError, FileNotFoundError, ValueError) as error:
         sys.exit(f"Load failed. {error}")

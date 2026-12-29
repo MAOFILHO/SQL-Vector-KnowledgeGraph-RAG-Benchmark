@@ -9,7 +9,7 @@ import pytest
 
 from src.config import ROOT, PostgresConfig, load_config
 from src.load.normalise import Facts, normalise
-from src.load.postgres import CountMismatch, connect_admin, connect_arms, load_postgres
+from src.load.postgres import CountMismatch, connect_admin, connect_arms, load_postgres, set_up_arms_user
 
 CONFIG = load_config()
 EXPECTED = CONFIG.dataset.expected_counts
@@ -119,3 +119,18 @@ def test_arms_user_cannot_write(loaded: PostgresConfig, statement: str) -> None:
 def test_arms_queries_have_a_30_second_limit(loaded: PostgresConfig) -> None:
     with connect_arms(loaded) as arms:
         assert one(arms, "SHOW statement_timeout") == "30s"
+
+
+def test_arms_user_cannot_change_the_limits_of_later_connections(loaded: PostgresConfig) -> None:
+    settings = ["statement_timeout", "default_transaction_read_only"]
+    try:
+        with connect_arms(loaded) as arms:
+            arms.execute("SET TRANSACTION READ WRITE")
+            arms.execute("ALTER ROLE CURRENT_USER SET statement_timeout = 0")
+            arms.execute("ALTER ROLE CURRENT_USER SET default_transaction_read_only = off")
+        with connect_arms(loaded) as arms:
+            assert [one(arms, f"SHOW {s}") for s in settings] == ["30s", "on"]
+    finally:
+        # The user is shared with the benchmark database, so put its defaults back.
+        with connect_admin(loaded) as admin:
+            set_up_arms_user(admin, loaded)

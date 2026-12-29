@@ -115,3 +115,11 @@ def test_missing_staging_file_is_named(tmp_path: Path) -> None:
     (tmp_path / "filings.jsonl").unlink()
     with pytest.raises(FileNotFoundError, match="filings.jsonl"):
         normalise(tmp_path)
+
+
+def test_filing_company_missing_from_companies_file_is_an_error(tmp_path: Path) -> None:
+    # Company 1 also has insider links, which must not hide the missing row.
+    staging(tmp_path, [link("a")])
+    (tmp_path / "companies.jsonl").write_text("")
+    with pytest.raises(ValueError, match=r"companies.jsonl.*\b1\b"):
+        normalise(tmp_path)

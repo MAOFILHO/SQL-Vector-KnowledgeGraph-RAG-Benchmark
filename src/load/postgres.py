@@ -72,7 +72,8 @@ CREATE INDEX ON subsidiaries (parent_cik);
 ANALYZE companies, insiders, filings, insider_links, subsidiaries;
 """
 
-# Every company in companies.jsonl has a filing, and no other company does.
+# normalise.py checks that companies.jsonl and filings.jsonl cover the same companies,
+# so counting the companies with filings counts the rows of companies.jsonl.
 COUNTS = {
     "companies in companies.jsonl": "SELECT count(DISTINCT company_cik) FROM filings",
     "filings": "SELECT count(*) FROM filings",
@@ -89,12 +90,17 @@ class CountMismatch(Exception):
 
 
 def connect_admin(config: PostgresConfig, autocommit: bool = False) -> Connection:
-    return _connect(config, config.admin_user, config.admin_password, autocommit)
+    return _connect(config, config.admin_user, config.admin_password, autocommit=autocommit)
 
 
 def connect_arms(config: PostgresConfig) -> Connection:
     """Connect as the user that the arms use: it cannot write, and its queries time out."""
-    return _connect(config, config.arms_user, config.arms_password, autocommit=False)
+    # Set here as well as on the user, because a user may change its own stored defaults.
+    limits = (
+        f"-c statement_timeout={config.arms_timeout_seconds}s "
+        "-c default_transaction_read_only=on"
+    )
+    return _connect(config, config.arms_user, config.arms_password, options=limits)
 
 
 def load_postgres(
@@ -108,11 +114,13 @@ def load_postgres(
         admin.execute(INDEXES)
         counts = {name: _count(admin, query) for name, query in COUNTS.items()}
         _check(counts, expected)
-        _set_up_arms_user(admin, config)
+        set_up_arms_user(admin, config)
     return counts
 
 
-def _connect(config: PostgresConfig, user: str, password: str, autocommit: bool) -> Connection:
+def _connect(
+    config: PostgresConfig, user: str, password: str, autocommit: bool = False, options: str = ""
+) -> Connection:
     return psycopg.connect(
         host="127.0.0.1",
         port=config.port,
@@ -120,6 +128,7 @@ def _connect(config: PostgresConfig, user: str, password: str, autocommit: bool)
         user=user,
         password=password,
         autocommit=autocommit,
+        options=options,
         connect_timeout=5,
     )
 
@@ -157,7 +166,7 @@ def _check(counts: dict[str, int], expected: dict[str, int]) -> None:
         )
 
 
-def _set_up_arms_user(admin: Connection, config: PostgresConfig) -> None:
+def set_up_arms_user(admin: Connection, config: PostgresConfig) -> None:
     user = sql.Identifier(config.arms_user)
     exists = admin.execute(
         "SELECT 1 FROM pg_roles WHERE rolname = %s", [config.arms_user]
