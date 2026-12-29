@@ -178,13 +178,21 @@ Each milestone works end to end before the next one starts.
 | 7 | Router arm | A fourth column in the results | Router choice is logged for each question |
 | 8 | Report and README | Decision table, limits, one-command re-run | A fresh clone reproduces the tables |
 
-**Stop and ask the owner:** after milestone 3 (approve questions), and before milestone 5 (approve cost).
+**Stop and ask the owner:**
+
+- After milestone 3 (approve questions).
+- Before the first paid LLM call in any milestone, and again before milestone 5 (approve cost). Show the estimated cost each time.
+
+**Before the first paid LLM call:** build the spend tracking and the hard stop described in section 9.
 
 ## 9. Cost control
 
 - The test run is 120 questions × 4 arms × 3 runs = 1,440 attempts.
 - Planning estimate: about 6M tokens in total. Basis: a similar published study averaged about 4,350 tokens per attempt. Measure the real average in milestone 4 and update this figure.
-- `make estimate` prints the expected cost at the current model price. The runner stops at `max_spend_usd` in `config.yaml`. Default: 25.
+- `make estimate` prints the expected cost at the current model price. Show it to the owner at each cost approval in section 8.
+- `max_spend_usd` in `config.yaml` is a total for the whole project, not per run. Default: 25. It covers every paid LLM call in every milestone, including tuning, the LLM judge and the router.
+- Record the cost of every paid call in one saved running total that survives restarts. All paid calls stop when the total reaches the limit.
+- Build this tracking and the hard stop before the first paid LLM call.
 - Save every answer. A restart must not pay for the same attempt twice.
 
 ## 10. Repo layout

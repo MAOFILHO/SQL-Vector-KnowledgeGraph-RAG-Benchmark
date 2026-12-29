@@ -3,7 +3,8 @@
 - SPEC.md at the repo root is the source of truth. Read it before any work. Do not copy it into .scratch/.
 - references/ and data/ are read-only inputs and are gitignored.
 - Do not copy code from references/vector-vs-graph-rag. It has no licence.
-- Stop and ask me before milestone 5 in SPEC.md, because it spends money on LLM calls.
+- Stop and ask me before the first paid LLM call in any milestone, and again before milestone 5. Show the estimated cost each time.
+- The $25 limit in SPEC.md is a total for the whole project, not per run. Build the spend tracking and the hard stop before the first paid LLM call.
 - Report to me in plain language: what changed, and what it means for the user.
 
 ## Agent skills
