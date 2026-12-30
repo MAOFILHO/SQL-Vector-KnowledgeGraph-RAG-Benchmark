@@ -28,6 +28,7 @@ subsidiaries(subsidiary_id, accession_number, parent_cik, subsidiary_name, juris
 chunks(chunk_id, accession_number, company_cik, item_code, item_title, position, text, search)
   Pieces of 10-K text. For a word search use:
   search @@ websearch_to_tsquery('english', 'your words')
+  Every word must match. Put or between words to match any of them.
 
 company_cik, issuer_cik and parent_cik refer to companies.cik. Compare names with ILIKE.
 """

@@ -41,6 +41,7 @@ Subsidiary(subsidiary_id, subsidiary_name, jurisdiction)
 Chunk(chunk_id, item_code, item_title, position, text)
   Pieces of 10-K text. For a word search use:
   CALL db.index.fulltext.queryNodes('chunk_text', 'your AND words') YIELD node, score
+  Put OR between words to match any of them.
 
 These are the links:
 

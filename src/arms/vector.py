@@ -18,7 +18,8 @@ DEFAULT_LIMIT = 10
 SCHEMA = """\
 The data is in a vector store of short passages. Each has a passage_id, which is its
 evidence ID, and a text. `search` returns the passages closest in meaning to your query,
-closest first: 10 unless you set `limit`. These are the kinds of passage:
+closest first: 10 unless you set `limit`. Search for one company or person at a time.
+These are the kinds of passage:
 
 chunk: a piece of 10-K text, below a line with its company, form, filing date and section.
 

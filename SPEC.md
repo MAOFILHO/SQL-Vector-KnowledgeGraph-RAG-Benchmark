@@ -111,6 +111,14 @@ A template is a tool of its own in both arms, never a part of the LLM's own quer
 
 **The router** works in two steps. First the LLM sees only the question and a short description of each engine, and chooses one or more engines. This is one more LLM reply, but not a tool call, because it reads no data. Then it answers with the schemas and tools of the chosen engines only, and at most 3 tool calls for all of them together. With one engine, this second step is exactly what the arm of that engine does. If it makes no valid choice, it gets all three engines, and the saved list of engines is empty. The tokens and time of the choice are in its totals, and are also saved on their own.
 
+**Which version is frozen.** The owner set this rule on 2026-12-30, before round 3 of the tuning ran. Round 3 is the last round. It adds five sentences: two in the shared answer prompt, and one search tip in the schema description of each engine.
+
+- The round 3 version is used for the test.
+- Go back to the round 2 version (commit `53e9ac8`) only if, in round 3, at least one of these is true:
+  - Any arm has a format error, as counted by the scoring code: the right facts in a form that the code cannot read.
+  - `sql`, `kg` and `router` together give 2 or more "not in the data" answers to the lookup, totals and multi-hop questions.
+- No other result of round 3 changes the choice. After round 3, no prompt, tool or setting changes.
+
 **Extra test: multi-hop and text + links without ready-made tools.** It shows how much of these results comes from the templates and how much from the queries that the LLM writes itself.
 
 - Only the `sql` and `kg` arms, only the 40 multi-hop and the 20 text + links test questions, 3 runs each: 360 attempts.

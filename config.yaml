@@ -48,6 +48,9 @@ llm: # the same for every arm
       a subsidiary: subsidiary:<subsidiary_id>
     - abstained: true, with an empty answer, if the dataset does not hold the
       answer. Do not guess.
+      If the dataset does not mention the subject, abstain: do not answer 0.
+      If you could not see every row that a total needs, abstain: do not give a
+      partial count.
 
 judge_model: claude-sonnet-5-6 # always in batches
 judge: # it scores meaning questions only. Code scores all other types
