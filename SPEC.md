@@ -119,6 +119,13 @@ A template is a tool of its own in both arms, never a part of the LLM's own quer
   - `sql`, `kg` and `router` together give 2 or more "not in the data" answers to the lookup, totals and multi-hop questions.
 - No other result of round 3 changes the choice. After round 3, no prompt, tool or setting changes.
 
+**The freeze.** The owner approved the development scores and the freeze on 2026-12-30.
+
+- `freeze.json` holds a fingerprint of every file that can change a result: the settings (prompts, models, limits), the arms with their data descriptions and tools, the versions without ready-made tools, the router, the judge, the scoring rules, the questions and gold answers, the loading code, the library versions and the exact database images. `src/freeze.py` has the full list.
+- The first paid call of the test run, the extra test or their judge first checks all these files, and that the dataset copy is unchanged. If anything differs, no paid call is made.
+- The statistics in section 6 are built after the freeze (ticket 17). Their rules are the ones in this file at the freeze commit.
+- If a frozen file must change, for example because of a bug, stop and ask the owner. Never replace `freeze.json` without a yes.
+
 **Extra test: multi-hop and text + links without ready-made tools.** It shows how much of these results comes from the templates and how much from the queries that the LLM writes itself.
 
 - Only the `sql` and `kg` arms, only the 40 multi-hop and the 20 text + links test questions, 3 runs each: 360 attempts.

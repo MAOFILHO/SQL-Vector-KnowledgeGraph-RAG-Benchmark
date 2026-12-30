@@ -5,6 +5,12 @@ from src.load.chunks import Splitter
 from src.load.normalise import Facts, normalise
 
 
+@pytest.fixture(autouse=True)
+def no_freeze_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real check opens the test questions. tests/test_freeze.py tests it on made-up files."""
+    monkeypatch.setattr("src.spending.check_frozen", lambda: "")
+
+
 @pytest.fixture(scope="session")
 def facts() -> Facts:
     dataset = load_config().dataset

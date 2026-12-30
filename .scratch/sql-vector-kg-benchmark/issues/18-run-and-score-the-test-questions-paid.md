@@ -9,7 +9,7 @@
 - [ ] **Stop:** show the updated cost estimate and wait for the owner's yes before the first paid call
 - [ ] **Stop:** before the run starts, compare the estimated cost with the money left. If it does not fit, stop and ask the owner
 - [ ] All four arms run on one question and repeat before the next one starts, so that if spending stops the run, every arm has answered the same questions
-- [ ] The run refuses to start if the prompts differ from the recorded freeze commit
+- [ ] The run refuses to start if any frozen file differs from `freeze.json`. Call `check_frozen()` from `src/freeze.py` first, before the warm-up. `Spending.reserve` also checks it before the first paid call
 - [ ] The speed track and the test run (ticket 18) never run at the same time. Check that no speed run is active before starting
 - [ ] Before timing starts, the same number of warm-up queries runs for every arm. They are not recorded
 - [ ] All 1,680 attempts are saved. Arm calls are normal API calls, not batches

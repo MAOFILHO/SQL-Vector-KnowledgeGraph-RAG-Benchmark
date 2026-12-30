@@ -1,8 +1,9 @@
 # Run through `make up`, which fills in the project name and the values from config.yaml.
 
+# The part after @ is the exact image. A tag alone can later point to another one.
 services:
   postgres:
-    image: pgvector/pgvector:1.0.0-pg17
+    image: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?use make up}
       POSTGRES_USER: ${POSTGRES_USER:?use make up}
@@ -19,7 +20,7 @@ services:
       retries: 30
 
   neo4j:
-    image: neo4j:2026.11.0-community
+    image: neo4j:2026.11.0-community@sha256:cc4a557fe6ca37e102b27f2955cacc761d5eb7429d1c7d44da85f3cf28f80fea
     environment:
       NEO4J_AUTH: ${NEO4J_USER:?use make up}/${NEO4J_PASSWORD:?use make up}
       # Changing either of these two needs a restart in Community. See src/containers.py.

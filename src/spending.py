@@ -23,6 +23,7 @@ from typing import IO, Any
 
 from src.arms.arm import Tokens
 from src.config import ROOT, SpendingConfig
+from src.freeze import FreezeBroken, check_frozen
 
 # Not in git: switching to another branch must not bring back an older total.
 SAVED = ROOT / "results/spending.jsonl"
@@ -37,6 +38,9 @@ class Part(StrEnum):
     TEST_RUN = "test run"
     TEST_WITHOUT_TEMPLATES = "test, no templates"  # the extra multi-hop test
     TEST_JUDGE = "judge, test"
+
+
+AFTER_THE_FREEZE = (Part.TEST_RUN, Part.TEST_WITHOUT_TEMPLATES, Part.TEST_JUDGE)
 
 
 class PaidCallsStopped(Exception):
@@ -95,6 +99,7 @@ class Spending:
         self._answered: list[Answered] = []
         self._spent = Decimal(0)
         self._checked = False
+        self._freeze_checked = False
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._up_to_date():
             pass
@@ -133,6 +138,12 @@ class Spending:
         if not self._checked:
             self.check_record()
             self._checked = True
+        if part in AFTER_THE_FREEZE and not self._freeze_checked:
+            try:
+                check_frozen()
+            except FreezeBroken as error:
+                raise PaidCallsStopped(str(error)) from error
+            self._freeze_checked = True
         usd = sum((cost(self.config, model, tokens, batch) for tokens in highest), Decimal(0))
         with self._up_to_date() as file:
             left = self.config.max_spend_usd - self._spent
