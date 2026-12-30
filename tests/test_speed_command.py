@@ -18,7 +18,9 @@ SMALL = ["--nodes", "300", "--links", "5", "--hops", "3"]
 
 def databases() -> set[str]:
     with connect_admin(replace(load_config().postgres, database="postgres")) as server:
-        return {name for [name] in server.execute("SELECT datname FROM pg_database")}
+        found = {name for [name] in server.execute("SELECT datname FROM pg_database")}
+    # Other test files make and remove their own at the same time.
+    return {name for name in found if not name.endswith("_test")}
 
 
 def containers() -> set[str]:
@@ -32,9 +34,9 @@ def containers() -> set[str]:
 def test_one_command_times_every_engine_and_cleans_up(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    before = (containers(), databases() - {"benchmark_speed_test"})
+    before = (containers(), databases())
     main([*SMALL, "--output", str(tmp_path)])
-    assert (containers(), databases() - {"benchmark_speed_test"}) == before
+    assert (containers(), databases()) == before
 
     [saved] = tmp_path.iterdir()
     result = json.loads(saved.read_text())

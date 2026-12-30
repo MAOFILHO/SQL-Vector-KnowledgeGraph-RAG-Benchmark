@@ -33,6 +33,7 @@ from src.arms.vector import vector_arm
 from src.attempts import AnyArm, Attempts, Question, run_attempts
 from src.config import ROOT, Config, load_config
 from src.development import development_questions
+from src.estimate import left_for_tuning
 from src.gold.network import Network
 from src.gold.records import Records
 from src.load.normalise import normalise
@@ -40,7 +41,7 @@ from src.paid import Claude, MissingKey, PaidRun, read_key
 from src.score.correct import MEANING, MULTI_HOP, TEXT_LINKS, Outcome, Scorer
 from src.score.development import show_scores
 from src.spending import SAVED as SPENDING
-from src.spending import PaidCallsStopped, Part, Spending
+from src.spending import PaidCallsStopped, Part, Spending, SpendingLimitReached
 
 FOLDER = ROOT / "results/attempts"
 
@@ -147,9 +148,18 @@ def _amount(text: str) -> Decimal:
     return usd
 
 
-def limited(config: Config, spending: Spending, most_usd: Decimal) -> Config:
-    """The same settings, with a limit that this run reaches after `most_usd`. Never a higher one."""
-    limit = min(config.spending.max_spend_usd, spending.spent() + most_usd)
+def limited(config: Config, spending: Spending, most_usd: Decimal | None) -> Config:
+    """The same settings, with a limit that this run reaches after `most_usd`.
+
+    It is never more than tuning may use, after setting aside the test runs and the judge.
+    """
+    allowed = left_for_tuning(config, spending)
+    if allowed <= 0:
+        raise SpendingLimitReached(
+            "No money is left for tuning. It has its own limit, max_tuning_usd in config.yaml, and "
+            "the expected cost of the test runs and the judge is set aside first."
+        )
+    limit = spending.spent() + (allowed if most_usd is None else min(allowed, most_usd))
     return replace(config, spending=replace(config.spending, max_spend_usd=limit))
 
 
@@ -190,9 +200,8 @@ def main(given: argparse.Namespace) -> None:
         run(config, path, None)
     elif given.paid:
         spending = Spending(SPENDING, config.spending)
-        if given.most_usd is not None:
-            config = limited(config, spending, given.most_usd)
-            spending = Spending(SPENDING, config.spending)
+        config = limited(config, spending, given.most_usd)
+        spending = Spending(SPENDING, config.spending)
         paid = PaidRun(config, spending, Part.TUNING, Claude(read_key()), given.calls)
         run(config, path, paid, paid, given.questions)
         print(f"\n{paid.report()}")

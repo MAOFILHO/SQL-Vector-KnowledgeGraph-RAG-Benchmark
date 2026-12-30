@@ -79,6 +79,7 @@ judge: # it scores meaning questions only. Code scores all other types
 
 spending:
   max_spend_usd: 10 # for the whole project, not per run. Paid calls stop here
+  max_tuning_usd: 1.50 # of it for all tuning together. Less, if the test runs and the judge need the money
   batch_price_times: 0.5
   prices: # dollars per million tokens, checked on 2026-12-29. Thinking counts as output
     claude-haiku-5-5:
@@ -99,7 +100,7 @@ spending:
     development_questions: 28
     judged_development_questions: 8
     answers_written_to_check_the_judge: 8 # the most: only if the owner finds too few wrong answers
-    tuning_passes: 10
+    tuning_passes: 4
     development_judge_rounds: 2 # the final development score, with one repeat allowed for
     tokens_per_answer: {input: 3915, output: 435} # a guess, used until answers have been paid for
     tokens_per_judge_call: {input: 2000, output: 500} # a guess, used until the judge has been paid

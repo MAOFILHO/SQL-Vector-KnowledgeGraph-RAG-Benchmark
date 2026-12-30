@@ -116,13 +116,25 @@ def test_one_run_can_have_a_lower_limit_that_counts_from_what_is_spent(tmp_path:
                   [Tokens(0, 2_000_000)])  # $1.00
     config = limited(CONFIG, before, Decimal("0.10"))
     assert config.spending.max_spend_usd == Decimal("1.10")
-    assert limited(CONFIG, before, Decimal(50)).spending.max_spend_usd == 10  # never higher
+    # $1.50 is for all tuning together, so $0.50 of it is left.
+    for most in (Decimal(50), None):
+        assert limited(CONFIG, before, most).spending.max_spend_usd == Decimal("1.50")
 
     llm = Counting(PretendLLM(development_questions()))
     paid = PaidRun(config, Spending(tmp_path / "spending.jsonl", config.spending), Part.TUNING, llm)
     with pytest.raises(SpendingLimitReached):  # the four answers could cost more than $0.10
         run(config, tmp_path / "attempts/round.jsonl", paid, paid)
     assert llm.requests == []
+
+
+def test_tuning_never_uses_money_that_the_test_runs_and_the_judge_need(tmp_path: Path) -> None:
+    spending = Spending(tmp_path / "spending.jsonl", CONFIG.spending)
+    spending.record_answer(Part.TUNING, CONFIG.llm.arm_model, Decimal("0.004"))
+    # 1,920 test answers at $0.004 and 320 judge calls at $0.0045 are set aside: $9.12 of $10.
+    assert limited(CONFIG, spending, None).spending.max_spend_usd == Decimal("0.88")
+    spending.record_answer(Part.TUNING, CONFIG.llm.arm_model, Decimal("0.006"))  # average $0.005
+    with pytest.raises(SpendingLimitReached, match="No money is left for tuning"):
+        limited(CONFIG, spending, Decimal("0.01"))
 
 
 def test_without_a_flag_it_is_free_and_paid_rounds_have_their_own_files() -> None:

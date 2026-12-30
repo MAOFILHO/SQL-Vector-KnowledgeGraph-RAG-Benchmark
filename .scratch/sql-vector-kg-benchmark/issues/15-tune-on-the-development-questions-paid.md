@@ -9,7 +9,7 @@
 - [ ] **Stop:** show the estimated cost and wait for the owner's yes before the first paid call
 - [ ] **Stop:** after the first 10 paid arm calls, show the real cost per call and an updated total estimate, and wait for a yes
 - [ ] The test from ticket 13, which fails if tuning loads the test question file, passes before the first paid call
-- [ ] Every arm gets the same number of tuning rounds, at most the 10 passes in SPEC section 9
+- [ ] Every arm gets the same number of tuning rounds, at most the 4 passes in SPEC section 9
 - [ ] The judge is not used in these rounds
 - [ ] Scores are compared by question type, or as the average of the types, so the extra meaning questions get no extra weight
 - [ ] Each round's scores, costs and prompt changes are recorded, including changes that did not help

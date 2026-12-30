@@ -72,6 +72,13 @@ def remaining(config: Config, spending: Spending) -> list[Remaining]:
     return rows
 
 
+def left_for_tuning(config: Config, spending: Spending) -> Decimal:
+    """The expected cost of everything else is set aside first. Below zero: that does not fit."""
+    others = sum((r.usd for r in remaining(config, spending) if r.part != Part.TUNING), Decimal(0))
+    of_its_own = config.spending.max_tuning_usd - spending.spent(Part.TUNING)
+    return min(of_its_own, spending.left() - others)
+
+
 def show(config: Config, spending: Spending) -> None:
     rows = remaining(config, spending)
     limit, left = spending.config.max_spend_usd, spending.left()
@@ -90,6 +97,8 @@ def show(config: Config, spending: Spending) -> None:
         )
     total = sum((row.usd for row in rows), Decimal(0))
     print(f"{'Total':<48}{f'${total:.2f}':>14}\n")
+    for_tuning = max(left_for_tuning(config, spending), Decimal(0))
+    print(f"Tuning may still use         ${for_tuning:.2f}  (at most ${config.spending.max_tuning_usd:.2f} in all)\n")
     try:
         spending.check_record()
     except SpendingRecordIncomplete as incomplete:

@@ -22,14 +22,14 @@ def spending(path: Path) -> Spending:
 def test_the_first_estimate_is_the_table_in_the_spec(tmp_path: Path) -> None:
     rows = {row.part: row for row in remaining(CONFIG, spending(tmp_path))}
     assert {part: row.planned for part, row in rows.items()} == {
-        Part.TUNING: 1_120,
+        Part.TUNING: 448,
         Part.DEVELOPMENT_JUDGE: 80,
         Part.TEST_RUN: 1_680,
         Part.TEST_WITHOUT_TEMPLATES: 240,
         Part.TEST_JUDGE: 240,
     }
     assert {part: round(row.usd, 2) for part, row in rows.items()} == {
-        Part.TUNING: Decimal("0.68"),
+        Part.TUNING: Decimal("0.27"),
         Part.DEVELOPMENT_JUDGE: Decimal("0.36"),
         Part.TEST_RUN: Decimal("1.02"),
         Part.TEST_WITHOUT_TEMPLATES: Decimal("0.15"),
@@ -48,7 +48,7 @@ def test_paid_answers_replace_the_guess_and_leave_less_to_do(tmp_path: Path) -> 
     now.settle(judged, [Tokens(0, 2_000)] * 2)
     rows = {row.part: row for row in remaining(CONFIG, now)}
     assert rows[Part.TUNING].done == 5
-    assert rows[Part.TUNING].usd == 1_115 * Decimal("0.002")
+    assert rows[Part.TUNING].usd == 443 * Decimal("0.002")
     assert rows[Part.TEST_RUN].usd == 1_680 * Decimal("0.002")
     assert rows[Part.TEST_JUDGE].usd == 238 * Decimal("0.01")
     assert rows[Part.TEST_JUDGE].measured_from == 2

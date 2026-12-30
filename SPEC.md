@@ -252,18 +252,19 @@ Each milestone works end to end before the next one starts, with one exception: 
 |---|---|---|---|---|
 | Test run, Haiku 5.5 | 1,680 attempts | 6.58M | 0.73M | $1.02 |
 | Extra test, Haiku 5.5: multi-hop without ready-made tools | 240 attempts | 0.94M | 0.10M | $0.15 |
-| Tuning, Haiku 5.5: 10 passes × 28 questions × 4 arms | 1,120 attempts | 4.38M | 0.49M | $0.68 |
+| Tuning, Haiku 5.5: 4 passes × 28 questions × 4 arms | 448 attempts | 1.75M | 0.19M | $0.27 |
 | Judge, Sonnet 5.6 batch: 240 test answers | 240 calls | 0.48M | 0.12M | $1.08 |
 | Judge, Sonnet 5.6 batch: final development score (32 answers) and up to 8 answers written to check the judge, with one repeat allowed for | 80 calls | 0.16M | 0.04M | $0.36 |
-| **Total** | | **12.54M** | **1.48M** | **about $3.29** |
+| **Total** | | **9.91M** | **1.19M** | **about $2.88** |
 
 - Prices per million tokens, checked on 2026-12-28: Haiku 5.5 $0.10 input and $0.50 output (prompts up to 100,000 tokens; longer prompts cost 5 times as much); Sonnet 5.6 batch $1 input and $5 output (normal price $2 and $10).
-- Assumptions: 3,915 input and 435 output tokens per attempt (4,350 in total, from a similar published study; the 90/10 split is a guess); 2,000 input and 500 output tokens per judge call; 10 tuning passes.
-- Main risk: thinking tokens are billed as output, and the arms run at `medium` effort. The 435 output tokens were not measured at that effort, so replace them after the first 10 paid calls. If every output were 4 times as long, the total would be about $7.70, under the limit.
+- Assumptions: 3,915 input and 435 output tokens per attempt (4,350 in total, from a similar published study; the 90/10 split is a guess); 2,000 input and 500 output tokens per judge call; 4 tuning passes (the owner lowered this from 10 on 2026-12-30, after the first 8 paid answers cost about 4 times the guess).
+- Main risk: thinking tokens are billed as output, and the arms run at `medium` effort. The 435 output tokens were not measured at that effort, so replace them after the first 10 paid calls. If every output were 4 times as long, the total would be about $6.80, under the limit.
 - With Sonnet 5.6 for all arms, the same plan costs about $38, which is over the limit. Moving to Sonnet needs a higher limit or a smaller plan, approved by the owner.
 - Test the code with fake LLM responses. Make paid calls only for tuning, the test run, the extra test and the judge.
 - `make estimate` prints the expected cost at the current model price. Show it to the owner at each cost approval in section 8.
 - `max_spend_usd` in `config.yaml` is a total for the whole project, not per run. Default: 10. It covers tuning, the test run, the extra test and the judge together, for all arms including the router.
+- Tuning may use at most $1.50 in total (`max_tuning_usd`), and only what is left after setting aside the expected cost of the test run, the extra test and the judge. A paid tuning run stops there.
 - Record the cost of every paid call in one saved running total that survives restarts. All paid calls stop when the total reaches the limit. A batch cannot be stopped at an exact cost, so before sending one, check that its highest possible cost fits in what is left.
 - The total is in `results/spending.jsonl`, which is not in git. Every saved paid answer or judge verdict also holds its own cost, as `paid_usd`. If the record is missing, or its total is lower than the cost of the saved answers, make no paid call and tell the owner.
 - **Busy API.** If the API refuses a call because of rate limits (429) or overload (529), wait and send it again, up to 5 times: after 5, 10, 20, 40 and 80 seconds, or longer if its `retry-after` header says so. Then stop the run. Also stop at once if the header asks for more than 10 minutes, if the API says not to retry, or if Anthropic's own monthly limit is reached, because waiting does not help then. A refused call costs nothing, so its reservation is released: Anthropic bills "only for successful API calls" ([help centre](https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-claude-api-usage), read on 2026-12-29).

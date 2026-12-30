@@ -139,6 +139,7 @@ class PlanConfig:
 @dataclass(frozen=True)
 class SpendingConfig:
     max_spend_usd: Decimal  # for the whole project, not per run
+    max_tuning_usd: Decimal  # of `max_spend_usd`
     batch_price_times: Decimal
     prices: dict[str, Price]  # by model
     plan: PlanConfig
@@ -176,6 +177,7 @@ def _spending(raw: dict[str, Any]) -> SpendingConfig:
     }
     return SpendingConfig(
         max_spend_usd=_exact(raw["max_spend_usd"]),
+        max_tuning_usd=_exact(raw["max_tuning_usd"]),
         batch_price_times=_exact(raw["batch_price_times"]),
         prices={model: _price(price) for model, price in raw["prices"].items()},
         plan=PlanConfig(**{**plan, **tokens}),
