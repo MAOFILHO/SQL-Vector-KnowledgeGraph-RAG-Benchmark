@@ -25,6 +25,7 @@ from src.arms.arm import (
     query_text,
 )
 from src.arms.llm import LLM
+from src.arms.templates import template_tools
 from src.config import Config, LLMConfig, Neo4jConfig
 from src.load.neo4j import address
 
@@ -55,6 +56,31 @@ These are the links:
 
 cik and owner_cik are numbers. Compare names with toLower(...) CONTAINS.
 """
+
+# The query templates. The sql arm has the same ones in TEMPLATES in src/load/postgres.py.
+FIND_COMPANY = """
+MATCH (c:Company)
+WITH c, reduce(t = toLower(c.name), x IN [',', '&', '/', '\\\\', '-', '(', ')'] | replace(t, x, ' '))
+  AS spaced
+WITH c, ' ' + reduce(t = spaced, x IN ['.', '\\'', '\u2019'] | replace(t, x, '')) AS plain
+WHERE all(word IN $words WHERE plain CONTAINS ' ' + word)
+RETURN c.cik AS cik, c.name AS name ORDER BY size(c.name), cik"""
+SHORTEST_PATH = """
+MATCH p = shortestPath((:Company {cik: $from_cik})-[:INSIDER_OF*]-(:Company {cik: $to_cik}))
+WHERE all(link IN relationships(p) WHERE link.is_director)
+UNWIND range(0, length(p)) AS step
+WITH step, nodes(p)[step] AS node, CASE step WHEN 0 THEN null ELSE relationships(p)[step - 1] END AS link
+RETURN step, CASE WHEN node:Company THEN 'company' ELSE 'insider' END AS kind,
+       coalesce(node.cik, node.owner_cik) AS cik, node.name AS name,
+       'insider_link:' + link.accession_number + ':' + startNode(link).owner_cik + ':'
+         + endNode(link).cik AS evidence_id
+ORDER BY step"""
+# Cypher takes no parameter for the number of links. Two links make one board hop.
+WITHIN_HOPS = """
+MATCH p = (start:Company {{cik: $cik}})-[:INSIDER_OF*1..{links:d} {{is_director: true}}]-(c:Company)
+WHERE c <> start
+WITH c, min(length(p)) AS links
+RETURN c.cik AS cik, c.name AS name, links / 2 AS board_hops ORDER BY board_hops, cik"""
 
 # Rows are read in small groups, because entering the event loop for each one is slow.
 GROUP_ROWS = 100
@@ -89,7 +115,16 @@ def kg_arm(config: Config, llm: LLM) -> Iterator[Arm]:
                 },
                 run=run,
             )
-            yield Arm("kg", SCHEMA, [tool], llm, config.llm)
+            templates = template_tools(
+                find_company=lambda words: database.run(FIND_COMPANY, {"words": words}),
+                shortest_path=lambda start, end: database.run(
+                    SHORTEST_PATH, {"from_cik": start, "to_cik": end}
+                ),
+                within_hops=lambda start, hops: database.run(
+                    WITHIN_HOPS.format(links=2 * hops), {"cik": start}
+                ),
+            )
+            yield Arm("kg", SCHEMA, [tool, *templates], llm, config.llm)
         finally:
             database.close()
 
@@ -120,10 +155,10 @@ class _ReadOnlyNeo4j:
     def close(self) -> None:
         self._runner.run(self._driver.close())
 
-    def run(self, query: str) -> Result:
+    def run(self, query: str, parameters: dict[str, Any] | None = None) -> Result:
         running = _Running(self._session(), self._config.arms_timeout_seconds)
         try:
-            columns = self._runner.run(running.start(query))
+            columns = self._runner.run(running.start(query, parameters))
             result = format_rows(
                 columns,
                 self._rows(running),
@@ -217,12 +252,14 @@ class _Running:
         self._seconds = seconds
         self._deadline = time.monotonic() + seconds
 
-    async def start(self, query: str) -> list[str]:
+    async def start(self, query: str, parameters: dict[str, Any] | None) -> list[str]:
         """Returns the column names."""
         with self._query_errors():
             async with asyncio.timeout(self._deadline - time.monotonic()):
                 # Never pass a timeout here: it would replace the server's limit.
-                self._result = await self._session.run(Query(query, metadata={"tag": self.tag}))
+                self._result = await self._session.run(
+                    Query(query, metadata={"tag": self.tag}), parameters
+                )
                 self._records = aiter(self._result)
                 return list(self._result.keys())
 

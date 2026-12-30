@@ -49,7 +49,8 @@ SEARCH = {"query": "ROGERS JOHN W JR is a director of", "kind": "insider link", 
 DIRECTOR = re.compile(r"ROGERS JOHN W\b.*? is a [a-z ]*\bdirector\b.* of .*\(CIK (\d+)\), according")
 
 
-def _rows(request: Request) -> list[list[Any]]:
+def rows_of(request: Request) -> list[list[Any]]:
+    """The rows of the latest result."""
     result = request.messages[-1]["content"][0]["content"]
     return [json.loads(line) for line in result.splitlines()[1:] if line.startswith("[")]
 
@@ -65,12 +66,12 @@ def _answer(request: Request, found: dict[str, str]) -> list[Block]:
 
 
 def answer_from_rows(request: Request) -> list[Block]:
-    return _answer(request, {str(cik): evidence for cik, _, evidence in _rows(request)})
+    return _answer(request, {str(cik): evidence for cik, _, evidence in rows_of(request)})
 
 
 def answer_from_sentences(request: Request) -> list[Block]:
     found: dict[str, str] = {}
-    for passage_id, _, text in _rows(request):
+    for passage_id, _, text in rows_of(request):
         if match := DIRECTOR.match(text):
             found.setdefault(match[1], passage_id)
     return _answer(request, found)

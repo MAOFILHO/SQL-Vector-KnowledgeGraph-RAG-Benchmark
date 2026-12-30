@@ -85,6 +85,91 @@ CREATE INDEX ON chunks USING gin (search);
 ANALYZE companies, insiders, filings, insider_links, subsidiaries, chunks;
 """
 
+# The query templates of the sql arm. src/arms/templates.py describes them, and src/arms/kg.py has
+# the same ones in Cypher. They are in their own schema, which the LLM is not told about: the kg
+# arm cannot use a template inside its own queries, so the sql arm should not do so either.
+TEMPLATES = """
+DROP SCHEMA IF EXISTS templates CASCADE;
+CREATE SCHEMA templates;
+
+CREATE FUNCTION templates.find_company(words text[])
+RETURNS TABLE (cik bigint, name text) LANGUAGE sql STABLE AS $$
+    SELECT c.cik, c.name
+    FROM public.companies c
+    -- The first characters become spaces, and the last three are removed.
+    CROSS JOIN translate(lower(c.name), E',&/\\\\-().\\'\u2019', '       ') AS plain
+    WHERE (SELECT bool_and(strpos(' ' || plain, ' ' || word) > 0) FROM unnest(words) AS word)
+    ORDER BY length(c.name), c.cik
+$$;
+
+-- Goes out from one company, a board hop at a time, and visits each company once.
+CREATE FUNCTION templates.companies_by_hops(
+    start bigint, most_hops integer, stop_at bigint DEFAULT NULL
+) RETURNS TABLE (cik bigint, board_hops integer) LANGUAGE plpgsql STABLE AS $$
+DECLARE
+    latest bigint[] := ARRAY[start];
+    seen bigint[] := latest;
+    hops integer := 0;
+BEGIN
+    LOOP
+        RETURN QUERY SELECT unnest(latest), hops;
+        EXIT WHEN hops = most_hops OR stop_at = ANY(latest);
+        latest := ARRAY(
+            SELECT DISTINCT there.issuer_cik
+            FROM public.insider_links here JOIN public.insider_links there USING (owner_cik)
+            WHERE here.issuer_cik = ANY(latest) AND here.is_director AND there.is_director
+              AND there.issuer_cik <> ALL(seen)
+        );
+        EXIT WHEN cardinality(latest) = 0;
+        seen := seen || latest;
+        hops := hops + 1;
+    END LOOP;
+END
+$$;
+
+CREATE FUNCTION templates.within_hops(start bigint, hops integer)
+RETURNS TABLE (cik bigint, name text, board_hops integer) LANGUAGE sql STABLE AS $$
+    SELECT c.cik, c.name, r.board_hops
+    FROM templates.companies_by_hops(start, hops) r JOIN public.companies c USING (cik)
+    WHERE r.board_hops > 0
+    ORDER BY r.board_hops, c.cik
+$$;
+
+-- Measures the hops from the end, then walks from the start, each time one hop closer.
+CREATE FUNCTION templates.shortest_path(from_cik bigint, to_cik bigint)
+RETURNS TABLE (step integer, kind text, cik bigint, name text, evidence_id text)
+LANGUAGE sql STABLE AS $$
+    WITH RECURSIVE hops_left AS MATERIALIZED (
+        SELECT * FROM templates.companies_by_hops(to_cik, NULL, from_cik)
+    ), walk (company, hops, director, link_here, link_there) AS (
+        SELECT h.cik, h.board_hops, NULL::bigint, NULL::text, NULL::text
+        FROM hops_left h WHERE h.cik = from_cik
+        UNION ALL
+        SELECT next.* FROM walk CROSS JOIN LATERAL (
+            SELECT there.issuer_cik, h.board_hops, here.owner_cik,
+                   here.accession_number, there.accession_number
+            FROM public.insider_links here
+            JOIN public.insider_links there USING (owner_cik)
+            JOIN hops_left h ON h.cik = there.issuer_cik AND h.board_hops = walk.hops - 1
+            WHERE here.issuer_cik = walk.company AND here.is_director AND there.is_director
+            ORDER BY here.owner_cik, there.issuer_cik, 4, 5 LIMIT 1
+        ) AS next
+    ), steps AS (
+        SELECT 2 * (first_value(hops) OVER (ORDER BY hops DESC) - hops) AS step, *,
+               lag(company) OVER (ORDER BY hops DESC) AS before
+        FROM walk
+    )
+    SELECT s.step, 'company', s.company, c.name,
+           'insider_link:' || s.link_there || ':' || s.director || ':' || s.company
+    FROM steps s JOIN public.companies c ON c.cik = s.company
+    UNION ALL
+    SELECT s.step - 1, 'insider', s.director, i.name,
+           'insider_link:' || s.link_here || ':' || s.director || ':' || s.before
+    FROM steps s JOIN public.insiders i ON i.owner_cik = s.director
+    ORDER BY 1
+$$;
+"""
+
 # normalise.py checks that companies.jsonl and filings.jsonl cover the same companies,
 # so counting the companies with filings counts the rows of companies.jsonl.
 COUNTS = {
@@ -136,6 +221,7 @@ def load_postgres(
         counts = {name: count(admin, query) for name, query in COUNTS.items()}
         check_counts("Postgres", counts, expected)
         set_up_arms_user(admin, config)
+        create_templates(admin, config)
         size = storage_bytes(admin)
     return LoadResult(counts, time.perf_counter() - start, size)
 
@@ -178,6 +264,12 @@ def storage_bytes(admin: Connection) -> int:
         """SELECT coalesce(sum(pg_total_relation_size(oid)), 0) FROM pg_class
            WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace""",
     )
+
+
+def create_templates(admin: Connection, config: PostgresConfig) -> None:
+    admin.execute(TEMPLATES)
+    user = sql.Identifier(config.arms_user)
+    admin.execute(sql.SQL("GRANT USAGE ON SCHEMA templates TO {}").format(user))
 
 
 def set_up_arms_user(admin: Connection, config: PostgresConfig) -> None:

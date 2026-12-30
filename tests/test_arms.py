@@ -7,6 +7,7 @@ import json
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import replace
+from itertools import batched
 from pathlib import Path
 from typing import Any
 
@@ -20,11 +21,14 @@ from src.arms.sql import sql_arm
 from src.arms.vector import vector_arm
 from src.ask import CYPHER, EXAMPLE, ask
 from src.attempts import Attempts, Question, run_attempts
-from src.config import Config, load_config
+from src.config import ROOT, Config, load_config
+from src.gold.network import Network
+from src.gold.records import Records
 from src.load.neo4j import admin_session
 from src.load.normalise import Facts
 from src.load.postgres import connect_admin, load_postgres
 from src.load.vector import Embedder, load_vector
+from src.show_templates import NoSuchCompany, TemplateFailed, show
 from tests.neo4j_container import loaded_container
 from tests.small_facts import small_counts, small_facts
 
@@ -112,7 +116,7 @@ def test_all_arms_send_the_same_prompt_and_model_settings(loaded: Config) -> Non
         assert request.system.count("LAST FIRST MIDDLE") == 1
         assert request.messages == first.messages
         assert request.tools[-1] == first.tools[-1]  # the answer tool
-        assert len(request.tools) == 2
+        assert len(request.tools) == (2 if request is requests[1] else 5)  # vector has no templates
         for setting in ("model", "effort", "max_output_tokens"):
             assert getattr(request, setting) == getattr(first, setting)
 
@@ -129,14 +133,228 @@ def test_a_failed_query_returns_its_error_and_three_calls_are_the_limit(
 
 
 def test_the_arms_get_descriptions_of_similar_length(loaded: Config) -> None:
-    schemas, with_tools = [], []
+    schemas, own_tools = [], []
     for name in ARMS:
         request = failed_calls(loaded, name)[0][0]
         schema = len(request.system) - len(loaded.llm.answer_prompt)
         schemas.append(schema)
-        with_tools.append(schema + len(json.dumps(request.tools)))
-    for lengths in (schemas, with_tools):
+        # The templates have the same descriptions in both arms that have them.
+        own = [tool for tool in request.tools if tool["name"] not in TEMPLATES]
+        own_tools.append(schema + len(json.dumps(own)))
+    for lengths in (schemas, own_tools):
         assert max(lengths) <= 1.2 * min(lengths), lengths
+
+
+# --- the query templates of the sql and kg arms ---
+
+TEMPLATES = ("find_company", "shortest_path", "within_hops")
+WITH_TEMPLATES: dict[str, OpenArm] = {"sql": sql_arm, "kg": kg_arm}
+LOCKHEED, CHENIERE = 936468, 3570
+# A template, its wrong inputs, and what the error must name.
+FAILING: list[tuple[str, dict[str, Any], str]] = [
+    ("find_company", {}, "`name`"),
+    ("find_company", {"name": " .,"}, "`name`"),
+    ("shortest_path", {"from_cik": LOCKHEED}, "`to_cik`"),
+    ("shortest_path", {"from_cik": LOCKHEED, "to_cik": "3570"}, "`to_cik`"),
+    ("shortest_path", {"from_cik": LOCKHEED, "to_cik": 10**30}, "`to_cik`"),
+    ("shortest_path", {"from_cik": LOCKHEED, "to_cik": LOCKHEED}, "two different companies"),
+    ("within_hops", {"cik": LOCKHEED, "hops": 0}, "`hops`"),
+    ("within_hops", {"cik": LOCKHEED, "hops": 11}, "`hops`"),
+    ("within_hops", {"cik": LOCKHEED, "hops": True}, "`hops`"),
+]
+
+
+@pytest.fixture(scope="module")
+def network(facts: Facts) -> Network:
+    return Network(Records(facts))
+
+
+def template(config: Config, arm: str, name: str, *arguments: dict[str, Any]) -> list[ToolCall]:
+    """Any number of calls, three for each question."""
+    calls: list[ToolCall] = []
+    for three in batched(arguments, 3):
+        llm = FakeLLM([*(call_tool(name, given) for given in three), DONE])
+        with WITH_TEMPLATES[arm](config, llm) as opened:
+            calls += opened.answer("Which one?").calls
+    return calls
+
+
+def rows(call: ToolCall) -> list[dict[str, Any]]:
+    assert not call.failed, call.result
+    columns, *found = [json.loads(x) for x in call.result.splitlines() if x.startswith("[")]
+    return [dict(zip(columns, row, strict=True)) for row in found]
+
+
+def development_paths() -> list[tuple[int, int]]:
+    """The two ends of each development question about a path."""
+    lines = (ROOT / "questions/dev.jsonl").read_text("utf-8").splitlines()
+    found = [json.loads(line) for line in lines]
+    return [(int(q["gold"][0]), int(q["gold"][-1])) for q in found if q["type"] == "multi-hop"]
+
+
+def test_both_arms_offer_the_same_templates(loaded: Config) -> None:
+    sql, kg = (
+        [tool for tool in failed_calls(loaded, arm)[0][0].tools if tool["name"] in TEMPLATES]
+        for arm in WITH_TEMPLATES
+    )
+    assert sql == kg and [tool["name"] for tool in sql] == list(TEMPLATES)
+
+
+@pytest.mark.parametrize(
+    ("name", "cik"),
+    [
+        ("Lockheed Martin", 936468),
+        ("lockheed martin corporation", 936468),
+        ("Skyworks Solutions, Inc.", 4127),
+        ("Salesforce", 1108524),
+        ("Williams-Sonoma", 719955),
+        ("Huntington Bancshares", 49196),
+        ("Cabot", 16040),
+        ("Uber Technologies", 1543151),
+    ],
+)
+def test_find_company_takes_everyday_names(loaded: Config, name: str, cik: int) -> None:
+    [sql], [kg] = (template(loaded, arm, "find_company", {"name": name}) for arm in WITH_TEMPLATES)
+    assert rows(sql)[0]["cik"] == cik
+    assert sql.result == kg.result
+
+
+def test_find_company_can_find_several_or_none(loaded: Config) -> None:
+    for arm in WITH_TEMPLATES:
+        several, none = template(
+            loaded, arm, "find_company", {"name": "Cheniere"}, {"name": "No Such Firm"}
+        )
+        assert [row["cik"] for row in rows(several)] == [3570, 1383650]
+        assert rows(none) == []
+
+
+@pytest.mark.parametrize("arm", WITH_TEMPLATES)
+def test_shortest_path_agrees_with_the_gold_code(
+    loaded: Config, facts: Facts, network: Network, arm: str
+) -> None:
+    pairs = [(LOCKHEED, CHENIERE), (CHENIERE, LOCKHEED), *development_paths()]
+    links = {
+        f"insider_link:{x.accession_number}:{x.owner_cik}:{x.issuer_cik}": x
+        for x in facts.insider_links
+    }
+    arguments = [{"from_cik": a, "to_cik": b} for a, b in pairs]
+    for (start, end), call in zip(
+        pairs, template(loaded, arm, "shortest_path", *arguments), strict=True
+    ):
+        path = rows(call)
+        assert network.is_shortest_path([str(row["cik"]) for row in path], start, end)
+        assert [row["step"] for row in path] == list(range(len(path)))
+        assert [row["kind"] for row in path[:3]] == ["company", "insider", "company"]
+        assert path[0]["evidence_id"] is None
+        for before, row in zip(path, path[1:]):
+            link = links[row["evidence_id"]]
+            assert link.is_director and {link.owner_cik, link.issuer_cik} == {
+                before["cik"],
+                row["cik"],
+            }
+
+
+@pytest.mark.parametrize("arm", WITH_TEMPLATES)
+def test_shortest_path_uses_directors_only_and_can_find_nothing(
+    loaded: Config, facts: Facts, network: Network, arm: str
+) -> None:
+    companies = Records(facts).linked.values()
+    shared = next(
+        (a, b)
+        for a, b in (sorted(boards)[:2] for boards in companies if len(boards) > 1)
+        if network.board_hops(a, b) is None
+    )
+    calls = template(
+        loaded,
+        arm,
+        "shortest_path",
+        {"from_cik": shared[0], "to_cik": shared[1]},
+        {"from_cik": LOCKHEED, "to_cik": 1},
+    )
+    assert [rows(call) for call in calls] == [[], []]
+
+
+@pytest.mark.parametrize("arm", WITH_TEMPLATES)
+def test_within_hops_agrees_with_the_gold_code(
+    loaded: Config, network: Network, arm: str
+) -> None:
+    starts = [LOCKHEED, *(start for start, _ in development_paths())]
+    wanted = [(start, hops) for start in starts for hops in (1, 2, 3)] + [(LOCKHEED, 10), (1, 3)]
+    # Room for every row, so that the longest lists can be compared too.
+    roomy = replace(loaded, llm=replace(loaded.llm, max_result_characters=1_000_000))
+    calls = template(roomy, arm, "within_hops", *({"cik": s, "hops": h} for s, h in wanted))
+    for (start, hops), call in zip(wanted, calls, strict=True):
+        gold = [
+            (depth, cik)
+            for depth in range(1, hops + 1)
+            for cik in (network.at_board_hops(start, depth) if start != 1 else [])
+        ]
+        assert [(row["board_hops"], row["cik"]) for row in rows(call)] == gold
+    assert [len(rows(call)) for call in calls[:3]] == [3, 19, 72]  # SPEC section 3
+
+
+def test_both_arms_give_the_same_text_for_the_same_companies(loaded: Config) -> None:
+    sql, kg = (
+        template(loaded, arm, "within_hops", {"cik": LOCKHEED, "hops": 3}, {"cik": LOCKHEED, "hops": 9})
+        for arm in WITH_TEMPLATES
+    )
+    assert [call.result for call in sql] == [call.result for call in kg]
+    assert [call.result_cut for call in sql] == [False, True]
+
+
+@pytest.mark.parametrize("arm", WITH_TEMPLATES)
+def test_a_template_with_a_wrong_input_is_a_failed_call(loaded: Config, arm: str) -> None:
+    for name, arguments, message in FAILING:
+        [call] = template(loaded, arm, name, arguments)
+        assert call.failed and message in call.result
+
+
+@pytest.mark.parametrize("arm", WITH_TEMPLATES)
+def test_templates_count_toward_the_three_calls(loaded: Config, arm: str) -> None:
+    find = call_tool("find_company", {"name": "Lockheed Martin"})
+    own = call_tool("run_sql" if arm == "sql" else "run_cypher", {"query": "RETURN 1"})
+    llm = FakeLLM([find, find, own, find])
+    with WITH_TEMPLATES[arm](loaded, llm) as opened:
+        answer = opened.answer("Which one?")
+    assert [call.name for call in answer.calls][:2] == ["find_company"] * 2
+    assert len(answer.calls) == 3
+    [last] = llm.requests[3].messages[-1]["content"]
+    assert "Calls left: 0" in last["content"]
+
+
+def test_the_time_limit_stops_a_template(loaded: Config) -> None:
+    """A lock makes the template wait, because on this data it is always fast."""
+    short = replace(loaded, postgres=replace(loaded.postgres, arms_timeout_seconds=1))
+    with connect_admin(loaded.postgres) as admin:
+        admin.execute("LOCK TABLE insider_links IN ACCESS EXCLUSIVE MODE")
+        [sql] = template(short, "sql", "within_hops", {"cik": LOCKHEED, "hops": 3})
+        admin.rollback()
+    assert sql.failed and "statement timeout" in sql.result and sql.ms < 5_000
+    # No time at all is left for this one.
+    none = replace(loaded, neo4j=replace(loaded.neo4j, arms_timeout_seconds=0))
+    [kg] = template(none, "kg", "within_hops", {"cik": LOCKHEED, "hops": 3})
+    assert kg.failed and "stopped at the limit" in kg.result
+
+
+def test_sql_templates_are_not_offered_inside_free_sql(loaded: Config) -> None:
+    """The LLM of the kg arm cannot use a template inside its own query either."""
+    call = call_tool("run_sql", {"query": "SELECT * FROM within_hops(936468, 3)"})
+    with sql_arm(loaded, FakeLLM([call, DONE])) as arm:
+        assert arm.answer("Which one?").calls[0].failed
+
+
+def test_the_templates_command_shows_both_arms(
+    loaded: Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    show(loaded, "Lockheed Martin", "Cheniere Energy", 1)
+    shown = capsys.readouterr().out
+    names = ["find_company", "find_company", "shortest_path", "within_hops"]
+    assert [x.split()[1] for x in shown.splitlines() if x.startswith("===")] == names
+    assert "OCCIDENTAL PETROLEUM" in shown and shown.count("Same result: yes") >= 3
+    with pytest.raises(NoSuchCompany, match="No Such Firm"):
+        show(loaded, "No Such Firm", "Cheniere Energy", 1)
+    with pytest.raises(TemplateFailed, match="`name`"):
+        show(loaded, "...", "Cheniere Energy", 1)
 
 
 # --- the kg arm ---

@@ -7,6 +7,7 @@ from typing import Any
 from src.arms.arm import Arm, Result, Tool, query_text
 from src.arms.llm import LLM
 from src.arms.postgres import ReadOnlyPostgres
+from src.arms.templates import template_tools
 from src.config import Config
 
 SCHEMA = """\
@@ -50,6 +51,18 @@ def sql_arm(config: Config, llm: LLM) -> Iterator[Arm]:
             },
             run=run,
         )
-        yield Arm("sql", SCHEMA, [tool], llm, config.llm)
+        # The templates are functions in the database. See TEMPLATES in src/load/postgres.py.
+        templates = template_tools(
+            find_company=lambda words: database.run(
+                "SELECT * FROM templates.find_company(%s)", [words]
+            ),
+            shortest_path=lambda start, end: database.run(
+                "SELECT * FROM templates.shortest_path(%s, %s)", [start, end]
+            ),
+            within_hops=lambda start, hops: database.run(
+                "SELECT * FROM templates.within_hops(%s, %s)", [start, hops]
+            ),
+        )
+        yield Arm("sql", SCHEMA, [tool, *templates], llm, config.llm)
     finally:
         database.close()

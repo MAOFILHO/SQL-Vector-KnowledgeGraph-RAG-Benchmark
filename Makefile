@@ -1,4 +1,8 @@
-.PHONY: up down load questions ask estimate speed speed-sweep test typecheck
+FROM ?= Lockheed Martin
+TO ?= Cheniere Energy
+HOPS ?= 1
+
+.PHONY: up down load questions ask templates estimate speed speed-sweep test typecheck
 
 up: ## Start the databases and wait until they are ready
 	uv run python -m src.containers up -d --wait
@@ -14,6 +18,9 @@ questions: ## Write the questions and their gold answers from the source files. 
 
 ask: up ## Ask all arms one example question, with fake LLM responses and real database queries. Costs nothing
 	uv run python -m src.ask
+
+templates: up ## Show the query templates of the sql and kg arms. Costs nothing. Try FROM="Ecolab" TO="Cigna" HOPS=2
+	uv run python -m src.show_templates "$(FROM)" "$(TO)" $(HOPS)
 
 estimate: ## Show the money spent, the money left and what the rest should cost. Makes no calls
 	uv run python -m src.estimate
