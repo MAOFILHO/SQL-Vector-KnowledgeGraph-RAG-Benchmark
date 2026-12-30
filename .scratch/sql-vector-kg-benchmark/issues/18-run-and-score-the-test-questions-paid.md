@@ -17,9 +17,12 @@
 - [ ] Apart from the three removed tools, these two arms are the same as the frozen `sql` and `kg` arms. The extra test uses the same warm-up, lock and stop rules, and runs `sql` and `kg` on one question and repeat before the next
 - [ ] A restart does not pay for any saved attempt again. The run stops at the spend limit
 - [ ] The judge scores the 240 meaning answers in batches. Code scores all other types
+- [ ] **Second judge check (SPEC section 6), fixed before the test run.** After the test run and the judge are finished, and before the owner sees any meaning result, 15 judged meaning test answers are picked at random with a fixed seed, spread as evenly as possible over the four arms. At least 5 are answers that the judge marked wrong, or all of them if there are fewer than 5
+- [ ] **Stop:** the owner scores the 15 alone, without help from any AI: no suggestions and no comments. The arm, the judge's score and the number that the judge marked wrong stay hidden until all 15 are scored. Until then no output shows a meaning score, or an average that includes one, `make score` included
+- [ ] The agreement is reported as a number out of 15. The judge, the prompts and the scores are not changed because of it. If fewer than 13 of the 15 agree, the report must say that the meaning scores are not reliable
 - [ ] `make score` gives identical numbers twice with no LLM calls
 - [ ] Prompts, questions and gold answers are not changed after results are seen. Any problem found is reported to the owner
-- [ ] The owner sees the results and the total spent
+- [ ] After the second judge check, the owner sees the results and the total spent
 
 ## Comments
 

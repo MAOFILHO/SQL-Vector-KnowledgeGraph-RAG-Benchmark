@@ -187,11 +187,19 @@ Use these three as unit tests for the gold-answer code. Do not use them as test 
 - **Type 4 rule:** the judge accepts an answer that has every "must include" point, in any wording, and nothing that contradicts the passage. Missing optional details never make an answer wrong. So for type 4 the judge also gets the "must include" and "optional" lists and the short passage that proves the gold answer.
 - During tuning, use it once per final development score, not on every round. In the other rounds, code scores types 1, 2, 3, 5 and 6, and type 4 has no score.
 - **Development score:** report it by question type. If one number per arm is needed, use the average of the scores per type, so that every type has the same weight. The 4 extra meaning questions then get no extra weight during tuning.
-- **Judge check, before the test run:** the final development score has 32 judged answers (8 meaning questions × 4 arms). The owner scores 30 of them by hand, picked at random with a fixed seed.
-  - The owner does not see the judge's score or the name of the arm until all 30 are scored.
-  - If the owner marks fewer than 8 of the 30 as wrong, add wrong or incomplete answers written for this check, until at least 8 are wrong. The judge scores these too. They are clearly labelled in the saved file and never count in any arm's score.
-  - Report separately how often the judge accepted a wrong answer and how often it rejected a right one.
-  - If the judge agrees on fewer than 27 of the 30, stop, show the owner the disagreements and suggest a fix to the judge prompt. The added answers do not count in the 27 of 30. They count only in the report of wrong answers accepted.
+- **Judge check, before the test run:** the final development score has 32 judged answers (8 meaning questions × 4 arms). It is compared with **AI-suggested scores, confirmed by the owner**, for 30 answers: 22 of these real ones, and 8 made-up answers that are wrong or incomplete, some of them convincing. The 30 are prepared before the scoring starts (changed by the owner on 2026-12-30).
+  - Another AI suggested all 30 scores, and the owner confirmed them. Always call them "AI-suggested scores, confirmed by the owner", never "human scores". This check is weaker evidence than scores that a person made alone.
+  - The 22 are picked at random with a fixed seed, spread as evenly as possible over the four arms and the 8 questions. All 30 are then shuffled.
+  - The owner does not see which answers are made up, the name of the arm or the judge's score until all 30 scores are confirmed. The judge makes no paid call before that.
+  - The judge scores the 30 and the 10 other real answers. The made-up answers are clearly labelled in the saved file and never count in any arm's score.
+  - Report separately how often the judge accepted a wrong answer and how often it rejected a right one. The AI-suggested score, confirmed by the owner, decides what is right, also for a made-up answer. Show every disagreement with both reasons.
+  - If the judge agrees on fewer than 27 of the 30, stop, show the owner the disagreements and suggest a fix to the judge prompt. The made-up answers count in the 27 of 30.
+- **Second judge check, after the test run** (added by the owner on 2026-12-30, before the test run): the owner scores 15 judged meaning test answers alone, without help from any AI.
+  - The 15 are picked after the test run and the judge are finished, and before the owner sees any meaning result. Until the owner has scored all 15, no meaning score of the test run is shown, and no average that includes one.
+  - They are picked at random with a fixed seed, spread as evenly as possible over the four arms. At least 5 are answers that the judge marked wrong, or all of them if there are fewer than 5.
+  - The arm and the judge's score stay hidden until all 15 are scored. The owner is not told how many of the 15 the judge marked wrong.
+  - Report the agreement as a number out of 15. Because wrong answers are picked on purpose, it is not an estimate of the agreement over all 240 answers.
+  - Do not change the judge, the prompts or any score because of it. If fewer than 13 of the 15 agree, the report must say that the meaning scores are not reliable.
 
 **Statistics**
 
@@ -263,7 +271,7 @@ Each milestone works end to end before the next one starts, with one exception: 
 | Extra test, Haiku 5.5: multi-hop and text + links without ready-made tools | 360 attempts | 1.41M | 0.16M | $0.22 |
 | Tuning, Haiku 5.5: 4 passes × 28 questions × 4 arms | 448 attempts | 1.75M | 0.19M | $0.27 |
 | Judge, Sonnet 5.6 batch: 240 test answers | 240 calls | 0.48M | 0.12M | $1.08 |
-| Judge, Sonnet 5.6 batch: final development score (32 answers) and up to 8 answers written to check the judge, with one repeat allowed for | 80 calls | 0.16M | 0.04M | $0.36 |
+| Judge, Sonnet 5.6 batch: final development score (32 answers) and 8 answers made up to check the judge, with one repeat allowed for | 80 calls | 0.16M | 0.04M | $0.36 |
 | **Total** | | **10.38M** | **1.24M** | **about $2.96** |
 
 - Prices per million tokens, checked on 2026-12-28: Haiku 5.5 $0.10 input and $0.50 output (prompts up to 100,000 tokens; longer prompts cost 5 times as much); Sonnet 5.6 batch $1 input and $5 output (normal price $2 and $10).

@@ -26,7 +26,7 @@ def test_the_free_command_judges_makes_a_sheet_and_checks(
     paths = files(None, tmp_path)
     with hidden_files_closed():
         main(parse([]), tmp_path)
-    assert "Judged now: 32." in capsys.readouterr().out
+    assert "Judged now: 40." in capsys.readouterr().out
     assert len(rows_of(paths.sheet)) == 30
 
     with pytest.raises(CheckNotReady, match="Write right or wrong"):
@@ -42,7 +42,7 @@ def test_the_free_command_judges_makes_a_sheet_and_checks(
     assert "meaning 4 of 8 4 of 8 5 of 8 4 of 8" in shown
     assert "correct with proof 2 of 8 2 of 8 2 of 8 2 of 8" in shown
     assert "abstained 2 2 2 2" in shown
-    assert "Judged now: 0. Judged before, so not sent again: 32." in shown
+    assert "Judged now: 0. Judged before, so not sent again: 40." in shown
 
 
 def test_pretend_verdicts_cost_nothing(tmp_path: Path) -> None:
@@ -54,6 +54,22 @@ def test_pretend_verdicts_cost_nothing(tmp_path: Path) -> None:
 def test_a_round_that_is_not_answered_yet_is_not_judged(tmp_path: Path) -> None:
     with pytest.raises(CheckNotReady, match="0 of 32"):
         main(parse(["--sheet", "--round", "1"]), tmp_path)
+
+
+def test_no_paid_call_before_the_owner_has_scored_everything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_key() -> str:
+        raise AssertionError("it came close to a paid call")
+
+    monkeypatch.setattr(judge, "read_key", no_key)
+    paid = parse(["--paid", "--round", "1", "--calls", "10"])
+    with pytest.raises(CheckNotReady, match="no sheet yet"):
+        main(paid, tmp_path)
+    main(parse([]), tmp_path)
+    files(None, tmp_path).sheet.rename(files(1, tmp_path).sheet)
+    with pytest.raises(CheckNotReady, match="Write right or wrong"):
+        main(paid, tmp_path)
 
 
 def test_only_the_paid_flag_costs_money_and_it_needs_a_round() -> None:

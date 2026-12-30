@@ -2,17 +2,18 @@
 
 Without a flag it is free: both the answers and the judge are pretend ones. For real answers:
 
+    uv run python -m src.judge --sheet --round 1              write the sheet for the 30 scores
     uv run python -m src.judge --paid --round 1 --calls 10    a first batch of 10: ask the owner first
     uv run python -m src.judge --paid --round 1               the rest
-    uv run python -m src.judge --sheet --round 1              write the sheet that the owner scores
-    uv run python -m src.judge --check --round 1              compare the judge with the owner
+    uv run python -m src.judge --check --round 1              compare the judge with the sheet
 
 `--round` names the tuning round whose answers are judged. Without it, `--sheet` and `--check` use
-the pretend answers. A round's scores for meaning are shown only by `--check`, because the owner
-must not see them before the sheet is complete.
+the pretend answers. `--paid` and `--check` refuse to start before the owner has confirmed the whole
+sheet, so that no score of the judge can be seen before that.
 """
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ from src.score.judge import Item, Judge, Verdicts, evidence_texts, items_to_judg
 from src.score.judge_check import (
     CheckNotReady,
     check_judge,
+    on_sheet_first,
     read_sheet,
     read_written,
     show_check,
@@ -49,6 +51,7 @@ from src.spending import PaidCallsStopped, Spending
 
 RESULTS = ROOT / "results"
 PRETEND_ARMS = ("sql", "vector", "kg", "router")
+PRETEND_WRITTEN = "A pretend wrong answer, written to check the judge."
 INCOMPLETE = "The filing gives a reason, but I am not sure which one."
 
 
@@ -90,6 +93,15 @@ def save_pretend_answers(path: Path) -> None:
                 calls=[],
             )
             saved.save(Attempt(question.question_id, arm, 1, None, answer))
+
+
+def save_pretend_written(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        json.dumps({"question_id": question.question_id, "answer": PRETEND_WRITTEN})
+        for question in meaning_questions()
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 class PretendBatches:
@@ -148,6 +160,7 @@ def load_items(config: Config, paths: Files, facts: Facts) -> list[Item]:
 
 def pretend(config: Config, paths: Files, facts: Facts) -> None:
     save_pretend_answers(paths.attempts)
+    save_pretend_written(paths.written)
     items, verdicts = load_items(config, paths, facts), Verdicts(paths.verdicts)
     before = len(items) - len(verdicts.missing(items))
     Judge(config, PretendBatches(), verdicts, None).run(items)
@@ -159,11 +172,13 @@ def pretend(config: Config, paths: Files, facts: Facts) -> None:
     print(f"The verdicts are in {paths.verdicts}")
     if not paths.sheet.exists():
         write_sheet(paths.sheet, meaning_questions(), items)
-    print(f"The sheet to score by hand is {paths.sheet}")
+    print(f"The sheet to score is {paths.sheet}")
 
 
 def pay(config: Config, paths: Files, facts: Facts, given: argparse.Namespace) -> None:
-    items, verdicts = load_items(config, paths, facts), Verdicts(paths.verdicts)
+    scores = read_sheet(paths.sheet)  # first: the sheet is complete before the judge starts
+    items = on_sheet_first(load_items(config, paths, facts), scores)
+    verdicts = Verdicts(paths.verdicts)
     spending = Spending(SPENDING, config.spending)
     judge = Judge(config, ClaudeBatches(read_key()), verdicts, spending)
     try:
@@ -197,8 +212,8 @@ def parse(arguments: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m src.judge")
     how = parser.add_mutually_exclusive_group()
     how.add_argument("--paid", action="store_true", help="the real judge. It costs money")
-    how.add_argument("--sheet", action="store_true", help="write the sheet that the owner scores")
-    how.add_argument("--check", action="store_true", help="compare the judge with the owner")
+    how.add_argument("--sheet", action="store_true", help="write the sheet for the 30 scores")
+    how.add_argument("--check", action="store_true", help="compare the judge with the sheet")
     parser.add_argument("--round", type=_from_one, help="the tuning round whose answers to judge")
     parser.add_argument("--calls", type=_from_one, help="stop after judging this many answers")
     parser.add_argument(

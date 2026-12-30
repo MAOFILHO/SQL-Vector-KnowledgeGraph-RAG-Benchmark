@@ -10,6 +10,8 @@
 - [ ] Every number comes from saved results by a command, not typed by hand
 - [ ] Accuracy, wrong-but-confident, abstained, time, cost and build effort are reported for each arm
 - [ ] For meaning questions, "correct" and "correct with proof" are shown as two separate numbers for each arm. The main score stays "correct". The report says that some of these questions can be guessed without reading the text
+- [ ] The first judge check is described as a comparison with "AI-suggested scores, confirmed by the owner", never with "human scores". The report says that another AI suggested all 30 scores, that this is weaker evidence than scores a person made alone, and that the 10 other real round 3 answers were scored by the judge only
+- [ ] The second judge check (15 meaning test answers that the owner scored alone, without AI) is reported on its own, as a number out of 15. If fewer than 13 agree, the report says that the meaning scores are not reliable
 - [ ] Replies that hit the output token limit are shown separately from wrong answers for each arm
 - [ ] The speed results are kept separate from the accuracy results
 - [ ] The report shows a simpler speed chart with only the three optimised lines (Postgres, DuckDB, Neo4j), for 10 and 100 links per node. The full chart, `results/speed/sweep.svg`, is kept as an appendix

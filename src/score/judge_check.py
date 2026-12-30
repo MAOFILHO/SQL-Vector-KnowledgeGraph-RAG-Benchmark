@@ -1,8 +1,9 @@
-"""Check the LLM judge against the owner, who scores 30 answers by hand (SPEC section 6)."""
+"""Check the LLM judge on 30 answers against AI-suggested scores, confirmed by the owner (SPEC 6)."""
 
 import csv
 import json
 import random
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,10 +12,11 @@ from src.score.judge import Item, MeaningQuestion, Verdicts, WrittenAnswer
 
 SHEET_SIZE = 30
 LEAST_AGREED = 27
-LEAST_WRONG = 8  # that the owner marks as wrong. Written answers make up for what is missing
+WRITTEN_SIZE = 8  # of the 30. Wrong or incomplete on purpose
 SEED = 14
 
 SCORE = "your score (right or wrong)"
+REASON = "your reason (you can leave it empty)"
 COLUMNS = (
     "number",
     "question",
@@ -24,6 +26,7 @@ COLUMNS = (
     "optional",
     "answer to score",
     SCORE,
+    REASON,
     "answer id (do not change)",
 )
 SCORES = {"right": True, "wrong": False}
@@ -34,15 +37,16 @@ class CheckNotReady(Exception):
 
 
 def write_sheet(path: Path, questions: Sequence[MeaningQuestion], items: Sequence[Item]) -> None:
-    """30 answers in random order. It shows neither the arm nor what the judge decided."""
+    """22 answers of the arms and 8 written ones, in random order. Nothing shows which is which."""
     if path.exists():
         raise CheckNotReady(f"The sheet exists already, and it may hold your scores: {path}")
     from_arms = [item for item in items if not item.written_to_check]
-    if len(from_arms) < SHEET_SIZE:
-        raise CheckNotReady(
-            f"The sheet needs {SHEET_SIZE} meaning answers, but only {len(from_arms)} are saved."
-        )
-    picked = random.Random(SEED).sample(from_arms, SHEET_SIZE)
+    written = [item for item in items if item.written_to_check]
+    if len(written) != WRITTEN_SIZE:
+        raise CheckNotReady(f"The sheet needs {WRITTEN_SIZE} written answers, not {len(written)}.")
+    chance = random.Random(SEED)
+    picked = [*_spread(from_arms, SHEET_SIZE - WRITTEN_SIZE, chance), *written]
+    chance.shuffle(picked)
     asked = {question.question_id: question for question in questions}
     path.parent.mkdir(parents=True, exist_ok=True)
     # The mark at the start of the file makes Excel read it as UTF-8.
@@ -61,13 +65,34 @@ def write_sheet(path: Path, questions: Sequence[MeaningQuestion], items: Sequenc
                     "\n".join(question.optional),
                     item.answer,
                     "",
+                    "",
                     item.answer_id,
                 ]
             )
 
 
-def read_sheet(path: Path) -> dict[str, bool]:
-    """The owner's scores by answer ID. True: right."""
+def _spread(items: Sequence[Item], size: int, chance: random.Random) -> list[Item]:
+    """A random pick in which no arm, and no question, has more than one answer above another."""
+    groups = [{item.arm for item in items}, {item.question_id for item in items}]
+    for _ in range(100_000):
+        picked = chance.sample(items, min(size, len(items)))
+        counts = Counter(item.arm for item in picked), Counter(item.question_id for item in picked)
+        if len(picked) == size and all(
+            max(count.values()) - min(count[name] for name in names) <= 1
+            for count, names in zip(counts, groups, strict=True)
+        ):
+            return picked
+    raise CheckNotReady(f"{len(items)} saved answers are not enough for an even pick of {size}.")
+
+
+@dataclass(frozen=True)
+class Score:
+    right: bool
+    reason: str  # can be empty
+
+
+def read_sheet(path: Path) -> dict[str, Score]:
+    """The scores that the owner confirmed, by answer ID."""
     if not path.exists():
         raise CheckNotReady(f"There is no sheet yet: {path}")
     text = path.read_text(encoding="utf-8-sig")
@@ -84,7 +109,8 @@ def read_sheet(path: Path) -> dict[str, bool]:
         raise CheckNotReady(
             f"Write right or wrong for every answer first. Still to do: number {', '.join(unclear)}"
         )
-    return {id_: SCORES[score] for id_, score in scores.items()}
+    reasons = {row[COLUMNS[-1]].strip(): (row[REASON] or "").strip() for row in rows}
+    return {id_: Score(SCORES[score], reasons[id_]) for id_, score in scores.items()}
 
 
 def read_written(path: Path, questions: Sequence[MeaningQuestion]) -> list[WrittenAnswer]:
@@ -112,18 +138,18 @@ def read_written(path: Path, questions: Sequence[MeaningQuestion]) -> list[Writt
 @dataclass(frozen=True)
 class Disagreement:
     question_id: str
+    arm: str  # or that it was written for this check
     answer: str
-    owner_says_right: bool
+    owner: Score
     reason: str  # of the judge
 
 
 @dataclass(frozen=True)
 class Check:
-    disagreements: list[Disagreement]  # on the 30
+    disagreements: list[Disagreement]
     owner_right: int
     owner_wrong: int
-    written: int  # wrong on purpose, and not part of the 30
-    written_accepted: list[Disagreement]
+    written_called_right: int  # by the owner, whose score decides
 
     @property
     def agreed(self) -> int:
@@ -131,72 +157,57 @@ class Check:
 
     @property
     def wrong_accepted(self) -> int:
-        """Of the 30."""
-        return sum(not d.owner_says_right for d in self.disagreements)
+        return sum(not d.owner.right for d in self.disagreements)
 
     @property
     def right_rejected(self) -> int:
-        return sum(d.owner_says_right for d in self.disagreements)
-
-    @property
-    def still_to_write(self) -> int:
-        return max(LEAST_WRONG - self.owner_wrong - self.written, 0)
+        return sum(d.owner.right for d in self.disagreements)
 
     @property
     def passed(self) -> bool:
         return self.agreed >= LEAST_AGREED
 
 
-def check_judge(scores: Mapping[str, bool], items: Sequence[Item], verdicts: Verdicts) -> Check:
-    by_id = {item.answer_id: item for item in items if not item.written_to_check}
+def on_sheet_first(items: Sequence[Item], scores: Mapping[str, Score]) -> list[Item]:
+    return sorted(items, key=lambda item: item.answer_id not in scores)
+
+
+def check_judge(scores: Mapping[str, Score], items: Sequence[Item], verdicts: Verdicts) -> Check:
+    by_id = {item.answer_id: item for item in items}
     if unknown := scores.keys() - by_id.keys():
         raise CheckNotReady(f"The sheet has answers that are not saved: {', '.join(sorted(unknown))}")
-    written = [item for item in items if item.written_to_check]
-    if missing := verdicts.missing([*(by_id[id_] for id_ in scores), *written]):
+    if missing := verdicts.missing([by_id[id_] for id_ in scores]):
         raise CheckNotReady(f"The judge has not scored {len(missing)} of these answers yet.")
-
-    def disagreement(item: Item, owner: bool) -> Disagreement | None:
+    disagreements = []
+    for id_, owner in scores.items():
+        item = by_id[id_]
         verdict = verdicts.find(item)
         assert verdict is not None
-        if verdict.correct == owner:
-            return None
-        return Disagreement(item.question_id, item.answer, owner, verdict.reason)
-
-    on_sheet = (disagreement(by_id[id_], owner) for id_, owner in scores.items())
+        if verdict.correct != owner.right:
+            disagreements.append(
+                Disagreement(item.question_id, item.arm, item.answer, owner, verdict.reason)
+            )
+    right = [by_id[id_] for id_, owner in scores.items() if owner.right]
     return Check(
-        disagreements=[d for d in on_sheet if d],
-        owner_right=sum(scores.values()),
-        owner_wrong=len(scores) - sum(scores.values()),
-        written=len(written),
-        written_accepted=[d for item in written if (d := disagreement(item, False))],
+        disagreements=disagreements,
+        owner_right=len(right),
+        owner_wrong=len(scores) - len(right),
+        written_called_right=sum(item.written_to_check for item in right),
     )
 
 
 def show_check(check: Check) -> None:
-    print("Check of the judge\n")
-    print(f"The judge agrees with you on      {check.agreed} of {SHEET_SIZE}")
+    print("Check of the judge, against AI-suggested scores, confirmed by the owner\n")
+    print(f"The judge agrees on               {check.agreed} of {SHEET_SIZE}")
     print(f"It accepted a wrong answer        {check.wrong_accepted} of {check.owner_wrong}")
     print(f"It rejected a right answer        {check.right_rejected} of {check.owner_right}")
-    if check.written:
-        print(
-            f"It accepted a wrong answer that was written for this check: "
-            f"{len(check.written_accepted)} of {check.written} (not part of the {SHEET_SIZE})"
-        )
-    for title, found in (
-        ("Where you and the judge disagree", check.disagreements),
-        ("Written wrong answers that the judge accepted", check.written_accepted),
-    ):
-        if found:
-            print(f"\n{title}")
-        for d in found:
-            print(f"\n- {d.question_id}. You: {'right' if d.owner_says_right else 'wrong'}")
-            print(f"  Answer: {d.answer}\n  Why the judge decided otherwise: {d.reason}")
-    if check.still_to_write:
-        print(
-            f"\nNOT FINISHED: {check.owner_wrong} of the {SHEET_SIZE} answers are wrong. "
-            f"Add {check.still_to_write} more wrong answers written for this check, so that "
-            f"there are at least {LEAST_WRONG}."
-        )
+    print(f"Made-up answers scored as right   {check.written_called_right} of {WRITTEN_SIZE}")
+    if check.disagreements:
+        print("\nWhere the confirmed scores and the judge disagree")
+    for d in check.disagreements:
+        print(f"\n- {d.question_id}, {d.arm}. Confirmed score: {'right' if d.owner.right else 'wrong'}")
+        print(f"  Answer: {d.answer}\n  Reason: {d.owner.reason or '(none given)'}")
+        print(f"  Why the judge decided otherwise: {d.reason}")
     if check.passed:
         print(f"\nThe judge agrees on at least {LEAST_AGREED} of {SHEET_SIZE}, as the plan asks.")
     else:
