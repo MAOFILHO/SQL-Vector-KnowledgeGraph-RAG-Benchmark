@@ -121,6 +121,7 @@ A template is a tool of its own in both arms, never a part of the LLM's own quer
 
 **The freeze.** The owner approved the development scores and the freeze on 2026-12-30.
 
+- Freeze commit: `201ff0c9769431de7558c621b529842951aef87f`, with the git tag `freeze-v1`. Fingerprint of all frozen files together: `862f7dae9fcae6c70f0109df9dcf8dd44853ff504fd97fb143a3eae4b4cf9cfd`.
 - `freeze.json` holds a fingerprint of every file that can change a result: the settings (prompts, models, limits), the arms with their data descriptions and tools, the versions without ready-made tools, the router, the judge, the scoring rules, the questions and gold answers, the loading code, the library versions and the exact database images. `src/freeze.py` has the full list.
 - The first paid call of the test run, the extra test or their judge first checks all these files, and that the dataset copy is unchanged. If anything differs, no paid call is made.
 - The statistics in section 6 are built after the freeze (ticket 17). Their rules are the ones in this file at the freeze commit.
