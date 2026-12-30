@@ -65,10 +65,11 @@ spending:
   plan: # what `make estimate` expects. These counts mean it never opens the questions
     arms: 4
     test_questions: 140
-    judged_test_questions: 40 # meaning, and text + links
+    judged_test_questions: 20 # meaning only. Code scores all other types
     test_runs: 3
-    development_questions: 24
+    development_questions: 28
     judged_development_questions: 8
+    answers_written_to_check_the_judge: 8 # the most: only if the owner finds too few wrong answers
     tuning_passes: 10
     development_judge_rounds: 2 # the final development score, with one repeat allowed for
     tokens_per_answer: {input: 3915, output: 435} # a guess, used until answers have been paid for

@@ -111,6 +111,7 @@ class PlanConfig:
     test_runs: int
     development_questions: int
     judged_development_questions: int
+    answers_written_to_check_the_judge: int  # wrong on purpose. The most that can be needed
     tuning_passes: int
     development_judge_rounds: int
     tokens_per_answer: ExpectedTokens

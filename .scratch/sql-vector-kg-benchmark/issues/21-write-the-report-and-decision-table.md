@@ -9,10 +9,12 @@
 - [ ] The decision table covers all six question types. It names a winner only where the planned comparison passed, otherwise "no clear difference"
 - [ ] Every number comes from saved results by a command, not typed by hand
 - [ ] Accuracy, wrong-but-confident, abstained, time, cost and build effort are reported for each arm
+- [ ] For meaning questions, "correct" and "correct with proof" are shown as two separate numbers for each arm. The main score stays "correct". The report says that some of these questions can be guessed without reading the text
 - [ ] Replies that hit the output token limit are shown separately from wrong answers for each arm
 - [ ] The speed results are kept separate from the accuracy results
 - [ ] The report shows a simpler speed chart with only the three optimised lines (Postgres, DuckDB, Neo4j), for 10 and 100 links per node. The full chart, `results/speed/sweep.svg`, is kept as an appendix
 - [ ] The speed numbers and both charts come from run 2 (more Postgres memory), in `results/speed/`. Run 1 (default Postgres memory), in `results/speed/run-1-default-postgres-memory/`, is mentioned only as a check: more memory did not make optimised Postgres faster. Start from `results/speed-summary.md`, which also has the settings table
 - [ ] Limits are stated: one LLM, 2022 data, the reused companies in text + links questions, and descriptive-only results
+- [ ] This limit is stated too: many "text + links" questions ask which companies name a topic, so that every verdict is clear. That makes the text part easier for word search than a looser question would. The "meaning" questions test search by meaning
 - [ ] Results that go against the expected winners in SPEC section 5 are stated plainly
 - [ ] The report lists the unexplained Postgres result at 25 links and 3 hops (optimised style): 4.9 ms in run 1, 11.0 ms in run 2

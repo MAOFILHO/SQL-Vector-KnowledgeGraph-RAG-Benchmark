@@ -27,3 +27,4 @@
   - **An extra search:** for the 13 questions about companies with 10-K text, the name often pulled in general passages about the company. So these were searched again without the name, and the new passages were read too. No answer was found. This extra search is not saved.
   - **What is saved:** `questions.csv` shows the number of chunks searched, the 3 closest passages and the verdict.
   - **Ticket 10:** if a no-answer question is changed or replaced, run `uv run python -m src.gold.closest <question ID>`, read the 10 passages it prints, write `closest_verdict` in the row and run `make questions`. That command refuses a question without a verdict, or with passages found for an earlier wording. It prints the question, so tickets 11 to 16 must not run it on test questions.
+- 2026-12-29: The development set now has 8 meaning questions instead of 4. See ticket 10.

@@ -7,9 +7,11 @@
 **Status:** ready-for-agent
 
 - [ ] A question counts as solved when at least 2 of 3 runs are correct
+- [ ] Text + links is scored by code: the full list of companies must match exactly. How many companies were right, missed and wrongly added is reported per arm, as descriptive only
 - [ ] The six main comparisons in SPEC section 6 use the exact McNemar test with the Holm correction. Tests confirm that an 8–0 split can pass alone and a 6–0 split cannot
 - [ ] Results that fail are labelled "no clear difference"
 - [ ] Each arm's score has a 95% bootstrap interval with a fixed random seed
+- [ ] For meaning questions, each arm has two separate numbers: "correct", and "correct with proof" (correct, and the cited passages really support the answer). The main score and the planned comparison use "correct"
 - [ ] Accuracy by hop depth is shown as descriptive only, with no p-values or winner
 - [ ] The table includes wrong-but-confident, abstained, time, tokens, cost and build effort
 - [ ] It reports how often each arm had a query result cut at 12,000 characters, by question type

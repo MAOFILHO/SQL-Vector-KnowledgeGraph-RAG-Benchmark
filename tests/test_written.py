@@ -48,6 +48,8 @@ MEANING: Row = {
     "type": "meaning",
     "text": "In this dataset, why did Acme stop work at its factory?",
     "gold_in_words": "Water damaged its engine.",
+    "must_include": ["water damage"],
+    "optional": ["that it was the engine"],
     "company": 1,
     "called": "Acme",
     "passages": ["We shut the mill after a flood ruined the main motor."],
@@ -136,6 +138,9 @@ def test_other_types_stay_as_they_are(acme: Sources) -> None:
         (MEANING, {"text": "In this dataset, did a flood ruined the main motor hurt Acme?"}, "cop"),
         (MEANING, {"gold_in_words": ""}, "answer"),
         (MEANING, {"passages": []}, "passage"),
+        (MEANING, {"must_include": []}, "must include"),
+        (MEANING, {"must_include": [" "]}, "must include"),
+        (MEANING, {"optional": []}, None),
         (ABSENT, {"keywords": []}, "keyword"),
         (ABSENT, {"why_no_answer": ""}, "why"),
         (ABSENT, {"closest_verdict": ""}, "verdict"),
@@ -164,7 +169,7 @@ def test_rules(acme: Sources, row: Row, change: dict[str, Any], problem: str | N
 def test_counts_and_repeated_companies_are_checked(acme: Sources) -> None:
     rows = {"dev": [complete(MEANING, acme)], "test": [complete(ABSENT, acme)]}
     found = problems(rows, acme)
-    assert any("4 meaning questions" in line for line in found)
+    assert any("8 meaning questions" in line for line in found)
     assert any("asked about twice" in line for line in found)
 
 
@@ -177,7 +182,7 @@ def test_the_saved_development_questions_follow_the_rules(facts: Facts) -> None:
     rows = [row for row in map(json.loads, lines) if row["type"] in TYPES]
     sources = Sources(facts)
     assert [complete(row, sources) for row in rows] == rows
-    counts = {("dev", "meaning"): 4, ("dev", "no-answer"): 4, ("dev", "text + links"): 4}
+    counts = {("dev", "meaning"): 8, ("dev", "no-answer"): 4, ("dev", "text + links"): 4}
     assert problems({"dev": rows}, sources, counts) == []
 
 

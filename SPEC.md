@@ -99,7 +99,7 @@ questions + gold answers -> runner -> saved answers -> scorer -> report
    - `kg`: nodes and links, plus chunk text with a Neo4j full-text index. No vector index.
 2. **Same chunks.** All arms use identical chunk text and chunk IDs.
 3. **Same effort.** Each arm gets the same answer prompt, a schema description of similar length, at most 3 tool calls per question, and the same 12,000-character limit on each query result. A longer result is cut, and the LLM is told so. Every attempt records, for each call, whether the result was cut and its original length. Measuring that length stops at 1,000,000 characters, or at the 30-second limit, and the length is then recorded as "at least" that size. Measuring never makes a query fail, and its time is left out of the time measures. These rules are the same for every arm. One sentence in the shared answer prompt tells every arm how names are stored: insiders usually as LAST FIRST MIDDLE, companies sometimes in capitals with endings such as INC or /DE/.
-4. **Same tuning.** Tune only on the 24 development questions. Until the freeze, tuning work must not open, print or search `questions/test.jsonl`, its gold answers, or the test rows of `questions.csv`. A test fails if the tuning command loads the test file. Freeze all prompts, including the router's, before the test questions run. Record the git commit of the freeze. If development scores are poor, ask the owner before the freeze about moving all arms to Claude Sonnet 5.6.
+4. **Same tuning.** Tune only on the 28 development questions. Until the freeze, tuning work must not open, print or search `questions/test.jsonl`, its gold answers, or the test rows of `questions.csv`. A test fails if the tuning command loads the test file. Freeze all prompts, including the router's, before the test questions run. Record the git commit of the freeze. If development scores are poor, ask the owner before the freeze about moving all arms to Claude Sonnet 5.6.
 5. **Same repair policy.** A failed query returns its error text to the LLM and uses one of the 3 calls. Neo4j gives a warning, not an error, for an unknown label, relationship type or property key (codes 01N50, 01N51 and 01N52). The LLM gets the text of these warnings with the result, and the query uses one call as usual.
 6. **Read-only access.** The Postgres user for the arms cannot write. Neo4j is set to read-only after loading with `server.databases.read_only`, and a test confirms that a write fails. Each query has a 30-second limit. It applies to the query and the part of its result that the LLM gets.
 7. **No leftover searches.** Some Neo4j path searches go on after the limit, even when terminated. After a cut-off, terminate the search and wait until Neo4j runs nothing else before any arm runs its next query. Save the wait with the call (`waiting_ms`), but leave it out of the database time and the total time of every arm. If Neo4j is not idle after 120 seconds, stop the run with a clear message and keep the saved answers.
@@ -107,9 +107,9 @@ questions + gold answers -> runner -> saved answers -> scorer -> report
 
 The `kg` arm may use query templates as tools (`find_company`, `shortest_path`, `within_hops`) as well as free Cypher. If it does, the `sql` arm gets the same operations as SQL functions. Reason: a student project (`CodeAlekh/vector-vs-graph-rag`) reports about 10% accuracy with LLM-written Cypher, so a free-Cypher test alone would measure the LLM, not the graph.
 
-## 5. Questions: 140 test + 24 development
+## 5. Questions: 140 test + 28 development
 
-20 test questions per type, except multi-hop, which has 40. 4 development questions per type.
+20 test questions per type, except multi-hop, which has 40. 4 development questions per type, except meaning, which has 8, so that the owner can check the judge on 30 different answers.
 
 | Type | Example | Gold answer source | Expected winner (hypothesis) |
 |---|---|---|---|
@@ -128,8 +128,10 @@ Rules:
 - **Type 5 topics:** use topics that some candidates discuss and others do not. 17 companies can appear in a group of 2 or more, so use topics that about 4 to 13 of the 17 discuss. By keyword count: ransomware 8, GDPR 10, hurricanes 9, export controls 7. A human confirms each one. Do not use cyber attacks: nearly every company mentions them.
 - **Type 5 limit, state it in the report:** only 22 companies with text share a director with another company, and only 17 of them can appear in these questions. The questions reuse the same companies' text, so they are not fully independent.
 - **Type 6 check:** confirm that the answer is absent from the tables AND from the 10-K text, with a keyword search and then a human look at any match.
+- **Type 4 answers:** each gold answer is split into "must include" (the fewest points that a correct answer needs) and "optional" (true extra detail). The owner approves both parts with the question. If a point allows alternatives, it says that either one is enough. When the passage lists several points of equal weight, "must include" is any two of them, unless the question asks for all.
 - **Wording:** a question must not name a table, a link type or an engine.
 - **Names:** write companies, people and industries the way a person would: "Stephen Steinour", not "STEINOUR STEPHEN D"; "Skyworks Solutions", not "SKYWORKS SOLUTIONS, INC."; industries in normal words and case. Code checks that each name points to exactly one record in the source files, also for people with the same first and last name. If it does not, add the middle initial or replace the question. Only questions about a name that two insiders share keep the exact stored name.
+- **Extra development questions:** the companies of `dev-meaning-05` to `dev-meaning-08` are not in any other question, development or test.
 - **Order:** write all questions before any arm runs.
 
 ### Worked examples (verified against the data)
@@ -146,7 +148,9 @@ Use these three as unit tests for the gold-answer code. Do not use them as test 
 
 | Measure | How |
 |---|---|
-| Correct | Exact match for IDs, numbers and sets; path check for paths; LLM judge only for types 4 and 5; code scores all other types |
+| Correct | Exact match for IDs, numbers and sets; path check for paths; LLM judge only for type 4; code scores all other types. A type 5 answer is a list of companies, and the full list must match exactly |
+| Correct with proof | Type 4 only: a correct answer whose cited passages really support it, as recorded by the judge. Shown as a separate number for each arm. The main score stays "correct" |
+| Companies right, missed and wrongly added | Type 5 only: counted by code for each arm. Descriptive only |
 | Wrong but confident | Gave a wrong answer instead of abstaining. Reported separately because it harms users most |
 | Abstained | Said "not in the data" when an answer exists |
 | Reply cut off | A reply hit the output token limit, so there is no final answer. The question is not solved, but the attempt is marked and reported separately, never as an ordinary wrong answer |
@@ -158,8 +162,15 @@ Use these three as unit tests for the gold-answer code. Do not use them as test 
 **LLM judge**
 
 - Send it only the question, the gold answer, the arm's answer and the text of the cited evidence (`evidence_ids`). Never send full documents.
-- During tuning, use it once per final development score, not on every round. In the other rounds, code scores types 1, 2, 3 and 6, and types 4 and 5 have no score.
-- **Judge check, before the test run:** the owner scores 30 answers from the final development score by hand. If the judge agrees on fewer than 27, stop, show the owner the disagreements and suggest a fix to the judge prompt.
+- The judge scores type 4 only.
+- **Type 4 rule:** the judge accepts an answer that has every "must include" point, in any wording, and nothing that contradicts the passage. Missing optional details never make an answer wrong. So for type 4 the judge also gets the "must include" and "optional" lists and the short passage that proves the gold answer.
+- During tuning, use it once per final development score, not on every round. In the other rounds, code scores types 1, 2, 3, 5 and 6, and type 4 has no score.
+- **Development score:** report it by question type. If one number per arm is needed, use the average of the scores per type, so that every type has the same weight. The 4 extra meaning questions then get no extra weight during tuning.
+- **Judge check, before the test run:** the final development score has 32 judged answers (8 meaning questions × 4 arms). The owner scores 30 of them by hand, picked at random with a fixed seed.
+  - The owner does not see the judge's score or the name of the arm until all 30 are scored.
+  - If the owner marks fewer than 8 of the 30 as wrong, add wrong or incomplete answers written for this check, until at least 8 are wrong. The judge scores these too. They are clearly labelled in the saved file and never count in any arm's score.
+  - Report separately how often the judge accepted a wrong answer and how often it rejected a right one.
+  - If the judge agrees on fewer than 27 of the 30, stop, show the owner the disagreements and suggest a fix to the judge prompt. The added answers do not count in the 27 of 30. They count only in the report of wrong answers accepted.
 
 **Statistics**
 
@@ -226,15 +237,15 @@ Each milestone works end to end before the next one starts, with one exception: 
 | Part | Calls | Input tokens | Output tokens | Cost |
 |---|---|---|---|---|
 | Test run, Haiku 5.5 | 1,680 attempts | 6.58M | 0.73M | $1.02 |
-| Tuning, Haiku 5.5: 10 passes × 24 questions × 4 arms | 960 attempts | 3.76M | 0.42M | $0.59 |
-| Judge, Sonnet 5.6 batch: 480 test answers | 480 calls | 0.96M | 0.24M | $2.16 |
-| Judge, Sonnet 5.6 batch: final development score (32 answers), with one repeat allowed for | 64 calls | 0.13M | 0.03M | $0.29 |
-| **Total** | | **11.42M** | **1.42M** | **about $4.10** |
+| Tuning, Haiku 5.5: 10 passes × 28 questions × 4 arms | 1,120 attempts | 4.38M | 0.49M | $0.68 |
+| Judge, Sonnet 5.6 batch: 240 test answers | 240 calls | 0.48M | 0.12M | $1.08 |
+| Judge, Sonnet 5.6 batch: final development score (32 answers) and up to 8 answers written to check the judge, with one repeat allowed for | 80 calls | 0.16M | 0.04M | $0.36 |
+| **Total** | | **11.61M** | **1.38M** | **about $3.15** |
 
 - Prices per million tokens, checked on 2026-12-28: Haiku 5.5 $0.10 input and $0.50 output (prompts up to 100,000 tokens; longer prompts cost 5 times as much); Sonnet 5.6 batch $1 input and $5 output (normal price $2 and $10).
 - Assumptions: 3,915 input and 435 output tokens per attempt (4,350 in total, from a similar published study; the 90/10 split is a guess); 2,000 input and 500 output tokens per judge call; 10 tuning passes.
-- Main risk: thinking tokens are billed as output, and the arms run at `medium` effort. The 435 output tokens were not measured at that effort, so replace them after the first 10 paid calls. If every output were 4 times as long, the total would be about $9.90, just under the limit.
-- With Sonnet 5.6 for all arms, the same plan costs about $35, which is over the limit. Moving to Sonnet needs a higher limit or a smaller plan, approved by the owner.
+- Main risk: thinking tokens are billed as output, and the arms run at `medium` effort. The 435 output tokens were not measured at that effort, so replace them after the first 10 paid calls. If every output were 4 times as long, the total would be about $7.40, under the limit.
+- With Sonnet 5.6 for all arms, the same plan costs about $36, which is over the limit. Moving to Sonnet needs a higher limit or a smaller plan, approved by the owner.
 - Test the code with fake LLM responses. Make paid calls only for tuning, the test run and the judge.
 - `make estimate` prints the expected cost at the current model price. Show it to the owner at each cost approval in section 8.
 - `max_spend_usd` in `config.yaml` is a total for the whole project, not per run. Default: 10. It covers tuning, the test run and the judge together, for all arms including the router.

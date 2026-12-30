@@ -1,6 +1,6 @@
 # 18: Run and score the test questions (paid)
 
-**What to build:** The four frozen arms answer the 140 test questions 3 times each, the judge scores the types that need it, and `make score` prints the real results.
+**What to build:** The four frozen arms answer the 140 test questions 3 times each, the judge scores the meaning answers, and `make score` prints the real results.
 
 **Blocked by:** 17 (Build make score and the statistics)
 
@@ -14,7 +14,7 @@
 - [ ] Before timing starts, the same number of warm-up queries runs for every arm. They are not recorded
 - [ ] All 1,680 attempts are saved. Arm calls are normal API calls, not batches
 - [ ] A restart does not pay for any saved attempt again. The run stops at the spend limit
-- [ ] The judge scores the 480 meaning and text + links answers in batches
+- [ ] The judge scores the 240 meaning answers in batches. Code scores all other types
 - [ ] `make score` gives identical numbers twice with no LLM calls
 - [ ] Prompts, questions and gold answers are not changed after results are seen. Any problem found is reported to the owner
 - [ ] The owner sees the results and the total spent

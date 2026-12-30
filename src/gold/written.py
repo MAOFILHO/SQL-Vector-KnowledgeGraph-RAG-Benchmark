@@ -22,10 +22,14 @@ from src.load.sentences import sentences
 Row = dict[str, Any]
 
 WAITING = "waiting for owner review"
-JUDGED = "an LLM judge compares it with the answer that the owner approved"
+SAME_LIST = "the list of companies must match exactly"
+MUST_INCLUDE = (
+    "an LLM judge accepts an answer that has every 'must include' point and nothing that "
+    "contradicts the passage; a missing optional detail never makes it wrong"
+)
 NO_ANSWER = "only 'not in the data' is correct"
 COUNTS = {
-    ("dev", "meaning"): 4,
+    ("dev", "meaning"): 8,  # so that the owner can check the judge on 30 answers
     ("dev", "no-answer"): 4,
     ("dev", "text + links"): 4,
     ("test", "meaning"): 20,
@@ -110,13 +114,13 @@ def complete(row: Row, sources: Sources) -> Row:
     """Add what code can find: the chunk of each passage, or every match of the search words."""
     if row["type"] == "meaning":
         found: Row = {"evidence": [_find(p, row, sources) for p in row["passages"]]}
-        rule = JUDGED
+        rule = MUST_INCLUDE
     elif row["type"] == "no-answer":
         found = _search(row, sources) | {"gold_in_words": "Not in the data"}
         rule = NO_ANSWER
     elif row["type"] == "text + links":
         found = _judged_candidates(row, sources)
-        rule = JUDGED
+        rule = SAME_LIST
     else:
         return row
     # For the first two types `gold` stays empty: the IDs of the evidence are not the answer.
@@ -267,6 +271,11 @@ def _broken(row: Row, sources: Sources) -> Iterable[str]:
             yield "has no answer"
         if not row["passages"]:
             yield "has no passage"
+        points = row.get("must_include", [])
+        if not points or not all(point.strip() for point in points):
+            yield "does not say what an answer must include"
+        if "optional" not in row:
+            yield "does not say which details are optional"
     elif row["type"] == "text + links":
         yield from _candidate_problems(row, sources)
     else:

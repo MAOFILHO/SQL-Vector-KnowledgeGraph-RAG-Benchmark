@@ -49,7 +49,11 @@ def remaining(config: Config, spending: Spending) -> list[Remaining]:
     planned = {
         Part.TUNING: plan.tuning_passes * plan.development_questions * plan.arms,
         Part.DEVELOPMENT_JUDGE: (
-            plan.development_judge_rounds * plan.judged_development_questions * plan.arms
+            plan.development_judge_rounds
+            * (
+                plan.judged_development_questions * plan.arms
+                + plan.answers_written_to_check_the_judge
+            )
         ),
         Part.TEST_RUN: plan.test_questions * plan.arms * plan.test_runs,
         Part.TEST_JUDGE: plan.judged_test_questions * plan.arms * plan.test_runs,

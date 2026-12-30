@@ -1,6 +1,6 @@
 # 15: Tune on the development questions (paid)
 
-**What to build:** All four arms are tuned with real LLM calls on the 24 development questions, with the same effort for each arm. The owner sees real costs and a development score per arm.
+**What to build:** All four arms are tuned with real LLM calls on the 28 development questions, with the same effort for each arm. The owner sees real costs and a development score per arm.
 
 **Blocked by:** 12 (Add the router arm), 13 (Score development answers with code)
 
@@ -11,6 +11,7 @@
 - [ ] The test from ticket 13, which fails if tuning loads the test question file, passes before the first paid call
 - [ ] Every arm gets the same number of tuning rounds, at most the 10 passes in SPEC section 9
 - [ ] The judge is not used in these rounds
+- [ ] Scores are compared by question type, or as the average of the types, so the extra meaning questions get no extra weight
 - [ ] Each round's scores, costs and prompt changes are recorded, including changes that did not help
 - [ ] The estimate for the test run is updated with measured tokens per attempt
 - [ ] Test questions stay hidden: nothing in this ticket opens, prints or searches `questions/test.jsonl`, its gold answers, or the test rows of `questions.csv`. Only `questions/dev.jsonl` is used

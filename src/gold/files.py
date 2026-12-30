@@ -19,6 +19,8 @@ COLUMNS = {
     "board_hops": "board_hops",
     "question": "text",
     "correct_answer": "gold_in_words",
+    "must_include": "must_include",
+    "optional": "optional",
     "correct_answer_ids": "gold",
     "how_it_is_checked": "rule",
     "owner_review": "owner_review",
@@ -79,6 +81,8 @@ def _cell(value: Any, key: str) -> str:
         return "\n".join(f"{place.replace('_', ' ')}: {count}" for place, count in value.items())
     if isinstance(value, list) and value and isinstance(value[0], dict):
         return "\n\n".join(map(_evidence_or_match, value))
+    if key in ("must_include", "optional"):
+        return "\n".join(f"- {point}" for point in value or [])
     if isinstance(value, list):
         return ("; " if key in ("keywords", "topic_words") else " ").join(value)
     return "" if value is None else str(value)
