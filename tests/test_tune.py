@@ -8,21 +8,22 @@ import sys
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from src import tune
-from src.arms.arm import Arm, Result, Tool
+from src.arms.arm import Arm, Result, Tokens, Tool
 from src.arms.llm import LLM, Request
 from src.arms.router import Router
 from src.attempts import Attempts
 from src.config import ROOT, Config, load_config
 from src.development import development_questions
 from src.paid import CallLimitReached, PaidRun
-from src.spending import Part, Spending
-from src.tune import PretendLLM, parse, run, saved_file
+from src.spending import Part, Spending, SpendingLimitReached
+from src.tune import PretendLLM, limited, parse, run, saved_file
 from tests.hidden_files import HiddenFileOpened, hidden_files_closed
 
 CONFIG = load_config()
@@ -99,6 +100,31 @@ def test_a_paid_run_that_stops_shows_the_scores_so_far(
     assert spending.spent() > 0
 
 
+def test_a_paid_run_can_ask_only_some_questions(tmp_path: Path) -> None:
+    ids = ["dev-lookup-01", "dev-text-links-01"]
+    llm = Counting(PretendLLM(development_questions()))
+    spending = Spending(tmp_path / "spending.jsonl", CONFIG.spending)
+    paid = PaidRun(CONFIG, spending, Part.TUNING, llm)
+    path = tmp_path / "attempts/round.jsonl"
+    run(CONFIG, path, paid, paid, ids)
+    assert Counter(a.question_id for a in Attempts(path).all()) == dict.fromkeys(ids, 4)
+
+
+def test_one_run_can_have_a_lower_limit_that_counts_from_what_is_spent(tmp_path: Path) -> None:
+    before = Spending(tmp_path / "spending.jsonl", CONFIG.spending)
+    before.settle(before.reserve(Part.TUNING, CONFIG.llm.arm_model, [Tokens(0, 2_000_000)]),
+                  [Tokens(0, 2_000_000)])  # $1.00
+    config = limited(CONFIG, before, Decimal("0.10"))
+    assert config.spending.max_spend_usd == Decimal("1.10")
+    assert limited(CONFIG, before, Decimal(50)).spending.max_spend_usd == 10  # never higher
+
+    llm = Counting(PretendLLM(development_questions()))
+    paid = PaidRun(config, Spending(tmp_path / "spending.jsonl", config.spending), Part.TUNING, llm)
+    with pytest.raises(SpendingLimitReached):  # the four answers could cost more than $0.10
+        run(config, tmp_path / "attempts/round.jsonl", paid, paid)
+    assert llm.requests == []
+
+
 def test_without_a_flag_it_is_free_and_paid_rounds_have_their_own_files() -> None:
     assert not parse([]).paid
     assert saved_file(parse([])).name == "tuning-fake.jsonl"
@@ -111,6 +137,11 @@ def test_without_a_flag_it_is_free_and_paid_rounds_have_their_own_files() -> Non
         ["--paid", "--score", "--round", "1"],
         ["--paid", "--round", "0"],
         ["--paid", "--round", "1", "--calls", "-1"],  # it would never be reached
+        ["--most-usd", "0.60"],
+        ["--paid", "--round", "1", "--most-usd", "0"],
+        ["--paid", "--round", "1", "--most-usd", "NaN"],
+        ["--questions", "dev-lookup-01"],
+        ["--paid", "--round", "1", "--questions", "dev-lookup-99"],
     ):
         with pytest.raises(SystemExit):
             parse(wrong)

@@ -6,6 +6,9 @@ scores say nothing about the arms. The other ways to run it:
     uv run python -m src.tune --paid --round 1 --calls 10    real LLM calls: ask the owner first
     uv run python -m src.tune --score --round 1              only score what is saved
 
+A paid run can be smaller: `--questions dev-lookup-01 dev-text-links-01` asks only these, and
+`--most-usd 0.60` stops before this run can spend more than that.
+
 Every round has its own file. Use a new round after each change, because saved answers are never
 asked again.
 """
@@ -14,6 +17,8 @@ import argparse
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import psycopg
@@ -92,10 +97,16 @@ def open_arms(config: Config, llm: LLM) -> Iterator[list[AnyArm]]:
         yield [sql, vector, kg, router]
 
 
-def run(config: Config, path: Path, llm: LLM | None, paid: PaidRun | None = None) -> None:
+def run(
+    config: Config,
+    path: Path,
+    llm: LLM | None,
+    paid: PaidRun | None = None,
+    only: Sequence[str] | None = None,
+) -> None:
     """Ask what is not saved yet, and show the scores, also if the run stops early.
 
-    Without an LLM it only scores the saved answers.
+    Without an LLM it only scores the saved answers. `only` holds the IDs of the questions to ask.
     """
     questions = development_questions()
     # Paths are checked against the source files. The 10-K text is not needed for that.
@@ -111,7 +122,8 @@ def run(config: Config, path: Path, llm: LLM | None, paid: PaidRun | None = None
         if llm:
             before = len(saved.all())
             with open_arms(config, llm) as arms:
-                run_attempts(questions, arms, 1, saved, paid, is_right)
+                to_ask = [q for q in questions if only is None or q.question_id in only]
+                run_attempts(to_ask, arms, 1, saved, paid, is_right)
             print(f"New answers: {len(saved.all()) - before}. Saved before, so not asked again: {before}.")
     finally:
         if saved.all():
@@ -125,6 +137,22 @@ def _from_one(text: str) -> int:
     return number
 
 
+def _amount(text: str) -> Decimal:
+    try:
+        usd = Decimal(text)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError("it must be an amount in dollars") from None
+    if not (usd.is_finite() and usd > 0):
+        raise argparse.ArgumentTypeError("it must be more than 0")
+    return usd
+
+
+def limited(config: Config, spending: Spending, most_usd: Decimal) -> Config:
+    """The same settings, with a limit that this run reaches after `most_usd`. Never a higher one."""
+    limit = min(config.spending.max_spend_usd, spending.spent() + most_usd)
+    return replace(config, spending=replace(config.spending, max_spend_usd=limit))
+
+
 def parse(arguments: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m src.tune")
     how = parser.add_mutually_exclusive_group()
@@ -132,13 +160,20 @@ def parse(arguments: Sequence[str]) -> argparse.Namespace:
     how.add_argument("--score", action="store_true", help="only score the saved answers")
     parser.add_argument("--round", type=_from_one, help="the number of the paid tuning round")
     parser.add_argument("--calls", type=_from_one, help="stop after this many paid calls")
+    parser.add_argument("--most-usd", type=_amount, help="stop before this run costs more")
+    ids = [question.question_id for question in development_questions()]
+    parser.add_argument(
+        "--questions", nargs="+", choices=ids, metavar="ID", help="ask only these questions"
+    )
     given = parser.parse_args(arguments)
     if given.paid and given.round is None:
         parser.error("--paid needs --round")
     if given.round is not None and not (given.paid or given.score):
         parser.error("--round needs --paid or --score")
-    if given.calls is not None and not given.paid:
-        parser.error("--calls needs --paid")
+    limits = {"--calls": given.calls, "--most-usd": given.most_usd, "--questions": given.questions}
+    for name, value in limits.items():
+        if value is not None and not given.paid:
+            parser.error(f"{name} needs --paid")
     return given
 
 
@@ -155,8 +190,11 @@ def main(given: argparse.Namespace) -> None:
         run(config, path, None)
     elif given.paid:
         spending = Spending(SPENDING, config.spending)
+        if given.most_usd is not None:
+            config = limited(config, spending, given.most_usd)
+            spending = Spending(SPENDING, config.spending)
         paid = PaidRun(config, spending, Part.TUNING, Claude(read_key()), given.calls)
-        run(config, path, paid, paid)
+        run(config, path, paid, paid, given.questions)
         print(f"\n{paid.report()}")
     else:
         run(config, path, PretendLLM(development_questions()))

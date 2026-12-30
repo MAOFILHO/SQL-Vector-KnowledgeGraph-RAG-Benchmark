@@ -2,6 +2,7 @@ references/
 data/
 .env
 .venv/
+logs/
 __pycache__/
 .run.lock
 .judge.lock

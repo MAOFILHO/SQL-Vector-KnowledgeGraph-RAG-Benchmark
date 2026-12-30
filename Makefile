@@ -1,6 +1,9 @@
 FROM ?= Lockheed Martin
 TO ?= Cheniere Energy
 HOPS ?= 1
+FILES ?=
+
+SHELL := /bin/bash
 
 .PHONY: up down load questions ask router tune judge judge-check templates estimate speed speed-sweep test typecheck
 
@@ -43,8 +46,11 @@ speed: up ## Compare the speed of Postgres, DuckDB and Neo4j on a small generate
 speed-sweep: up ## Compare the speed on all six large networks and draw the chart. Keep the computer plugged in
 	uv run python -m src.speed --sweep
 
-test: up ## Run all tests. Test files run side by side, three at a time
-	uv run pytest -n 3 --dist loadfile
+test: up ## Run all tests, three files at a time. The full output is kept in logs/. For some files: FILES="tests/test_arm.py"
+	@mkdir -p logs
+	@log=logs/test-$$(date +%Y-%m-%d-%H%M%S)-$$$$.log; set -o pipefail; \
+		uv run pytest -n 3 --dist loadfile --durations=15 $(FILES) 2>&1 | tee $$log; \
+		status=$$?; echo "Full output: $$log"; exit $$status
 
 typecheck:
 	uv run mypy

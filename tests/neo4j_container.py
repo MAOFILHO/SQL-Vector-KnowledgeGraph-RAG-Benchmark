@@ -36,7 +36,8 @@ def loaded_container(facts: Facts, name: str, port_offset: int) -> Iterator[Neo4
 
 def rows(config: Neo4jConfig, query: LiteralString) -> list[list[Any]]:
     with arms_session(config) as arms:
-        return arms.run(query).values()
+        # The first query after a restart can pass the short limit of these tests on a busy computer.
+        return arms.run(Query(query, timeout=60)).values()
 
 
 def contents(config: Neo4jConfig) -> list[str]:
