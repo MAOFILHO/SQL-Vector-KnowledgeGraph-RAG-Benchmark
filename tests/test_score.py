@@ -61,6 +61,42 @@ def test_an_answer_that_is_not_right_has_one_of_four_other_outcomes(
     assert scorer.outcome(type_, gold, answer(" ")) == Outcome.NO_ANSWER
 
 
+def test_names_beside_the_right_ids_are_a_format_error_but_still_wrong(
+    scorer: Scorer, facts: Facts
+) -> None:
+    names = {c.cik: c.name or "" for c in facts.companies}
+    lockheed, cheniere = names[int(LOCKHEED)], names[int(CHENIERE)]
+    gold = [LOCKHEED, CHENIERE]
+    for given in (
+        [f"{LOCKHEED} {lockheed}", f"{cheniere} (CIK {CHENIERE})"],
+        [LOCKHEED, lockheed, CHENIERE, cheniere],
+        [lockheed, cheniere],
+        [f"CIK {LOCKHEED}", CHENIERE],
+    ):
+        assert scorer.outcome("lookup", gold, answer(*given)) == Outcome.WRONG
+        assert scorer.is_format_error("lookup", gold, answer(*given))
+    for given in (
+        [f"{LOCKHEED} {lockheed}"],  # one is missing
+        [LOCKHEED, CHENIERE, "320193 Apple"],  # one too many
+        [LOCKHEED, CHENIERE, "Another company"],  # points to no record
+        [LOCKHEED, "5"],
+    ):
+        assert not scorer.is_format_error("lookup", gold, answer(*given))
+    assert not scorer.is_format_error("lookup", gold, answer(*gold))  # it is right
+    assert not scorer.is_format_error("lookup", gold, answer(abstained=True))
+
+
+def test_format_errors_in_paths_and_numbers(scorer: Scorer) -> None:
+    # The first multi-hop development question.
+    path = ["1108524", "1225922", "719955"]
+    named = ["1108524", "SALESFORCE.COM, INC.", "1225922 ALBER LAURA", "719955"]
+    assert scorer.is_format_error("multi-hop", path, answer(*named))
+    assert not scorer.is_format_error("multi-hop", path, answer(*named[::-1]))
+    assert scorer.is_format_error("totals", ["1231"], answer("1,231 companies"))
+    assert not scorer.is_format_error("totals", ["1231"], answer("1,230 companies"))
+    assert not scorer.is_format_error("no-answer", [], answer("7"))
+
+
 def test_only_abstaining_is_right_when_the_data_has_no_answer(scorer: Scorer) -> None:
     assert scorer.outcome("no-answer", [], answer(abstained=True)) == Outcome.CORRECT
     assert scorer.outcome("no-answer", [], answer("7")) == Outcome.WRONG

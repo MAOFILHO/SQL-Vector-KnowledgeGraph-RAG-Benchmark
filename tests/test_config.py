@@ -17,6 +17,7 @@ def test_project_config_uses_the_spec_model_and_call_limit() -> None:
     assert (llm.arm_model, llm.max_tool_calls) == ("claude-haiku-5-5", 3)
     assert (llm.effort, llm.max_result_characters) == ("medium", 12_000)
     assert "at most 3 tool calls" in llm.answer_prompt
+    assert "Give only the ID for each company or insider, with no name." in llm.answer_prompt
 
 
 @pytest.mark.parametrize("port", [5432, 5433])

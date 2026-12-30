@@ -130,11 +130,37 @@ def test_one_run_can_have_a_lower_limit_that_counts_from_what_is_spent(tmp_path:
 def test_tuning_never_uses_money_that_the_test_runs_and_the_judge_need(tmp_path: Path) -> None:
     spending = Spending(tmp_path / "spending.jsonl", CONFIG.spending)
     spending.record_answer(Part.TUNING, CONFIG.llm.arm_model, Decimal("0.004"))
-    # 1,920 test answers at $0.004 and 320 judge calls at $0.0045 are set aside: $9.12 of $10.
-    assert limited(CONFIG, spending, None).spending.max_spend_usd == Decimal("0.88")
+    # 2,040 test answers at $0.004 and 320 judge calls at $0.0045 are set aside: $9.60 of $10.
+    assert limited(CONFIG, spending, None).spending.max_spend_usd == Decimal("0.40")
     spending.record_answer(Part.TUNING, CONFIG.llm.arm_model, Decimal("0.006"))  # average $0.005
     with pytest.raises(SpendingLimitReached, match="No money is left for tuning"):
         limited(CONFIG, spending, Decimal("0.01"))
+
+
+def test_the_vector_check_is_kept_apart_from_tuning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limits = []
+
+    @contextmanager
+    def fake_vector(config: Config, llm: LLM) -> Iterator[Arm]:
+        limits.append(config.llm.max_result_characters)
+        with fake_arms(config, llm) as arms:
+            yield arms[1]
+
+    monkeypatch.setattr(tune, "vector_arm", fake_vector)
+    spending = Spending(tmp_path / "spending.jsonl", CONFIG.spending)
+    llm = PretendLLM(development_questions())
+    paid = tune.OneArmRun(CONFIG, spending, Part.VECTOR_CHECK, llm)
+    path = tmp_path / "check.jsonl"
+    run(CONFIG, path, paid, paid, check=True)
+    saved = Attempts(path).all()
+    assert limits == [24_000] and CONFIG.llm.max_result_characters == 12_000
+    assert Counter(a.arm for a in saved) == {"vector-24000": 16}
+    assert not [a for a in saved if "meaning" in a.question_id or "no-answer" in a.question_id]
+    assert spending.spent(Part.VECTOR_CHECK) > 0 == spending.spent(Part.TUNING)
+    check = saved_file(parse(["--paid", "--round", "2", "--vector-check"]))
+    assert (check.parent.name, check.name) == ("checks", "vector-24000-round-2.jsonl")
 
 
 def test_without_a_flag_it_is_free_and_paid_rounds_have_their_own_files() -> None:
@@ -150,6 +176,7 @@ def test_without_a_flag_it_is_free_and_paid_rounds_have_their_own_files() -> Non
         ["--paid", "--round", "0"],
         ["--paid", "--round", "1", "--calls", "-1"],  # it would never be reached
         ["--most-usd", "0.60"],
+        ["--vector-check"],
         ["--paid", "--round", "1", "--most-usd", "0"],
         ["--paid", "--round", "1", "--most-usd", "NaN"],
         ["--questions", "dev-lookup-01"],

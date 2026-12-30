@@ -15,5 +15,6 @@
 - [ ] Each round's scores, costs and prompt changes are recorded, including changes that did not help
 - [ ] The estimate for the test run is updated with measured tokens per attempt
 - [ ] The `sql` and `kg` arms can run with `find_company`, `shortest_path` and `within_hops` removed and nothing else changed, saved as `sql-no-templates` and `kg-no-templates`. This is for the extra test in SPEC section 4. It is built and tested with fake LLM responses here, before the freeze
+- [ ] One check, after round 2: the `vector` arm with a 24,000-character result limit on the lookup, totals, multi-hop and text + links development questions, with a hard stop at $0.25. Its answers are kept apart from the tuning results, and the limit of the real test stays 12,000
 - [ ] Nothing is tuned for the extra test: these two variants get no tuning rounds, no paid calls and no prompt changes of their own
 - [ ] Test questions stay hidden: nothing in this ticket opens, prints or searches `questions/test.jsonl`, its gold answers, or the test rows of `questions.csv`. Only `questions/dev.jsonl` is used

@@ -13,6 +13,7 @@ Node = tuple[str, int]
 
 class Network:
     def __init__(self, records: Records) -> None:
+        self.records = records
         self._graph: nx.Graph[Node] = nx.Graph()
         for company, directors in sorted(records.directors.items()):
             for director in sorted(directors):

@@ -51,8 +51,8 @@ def test_the_total_covers_every_part_and_survives_a_restart(tmp_path: Path) -> N
     for part in Part:
         spend(before, ONE_DOLLAR, part)
     after = spending(tmp_path / "s")
-    assert after.spent() == before.spent() == 5
-    assert after.left() == 5
+    assert after.spent() == before.spent() == len(Part)
+    assert after.left() == 10 - len(Part)
     assert {part: after.spent(part) for part in Part} == dict.fromkeys(Part, 1)
 
 

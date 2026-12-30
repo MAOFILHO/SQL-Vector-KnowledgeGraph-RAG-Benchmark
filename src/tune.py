@@ -9,6 +9,9 @@ scores say nothing about the arms. The other ways to run it:
 A paid run can be smaller: `--questions dev-lookup-01 dev-text-links-01` asks only these, and
 `--most-usd 0.60` stops before this run can spend more than that.
 
+One check is not a round: `--paid --round 2 --vector-check --most-usd 0.25` asks only the vector arm,
+with a higher result limit. Its answers go in results/checks.
+
 Every round has its own file. Use a new round after each change, because saved answers are never
 asked again.
 """
@@ -24,7 +27,7 @@ from pathlib import Path
 import psycopg
 from neo4j.exceptions import DriverError, Neo4jError
 
-from src.arms.arm import Answer, EngineNotIdle
+from src.arms.arm import Answer, EngineNotIdle, Tokens
 from src.arms.kg import kg_arm
 from src.arms.llm import LLM, Block, Reply, Request, call_tool
 from src.arms.router import router_arm
@@ -44,6 +47,9 @@ from src.spending import SAVED as SPENDING
 from src.spending import PaidCallsStopped, Part, Spending, SpendingLimitReached
 
 FOLDER = ROOT / "results/attempts"
+CHECKS = ROOT / "results/checks"
+CHECK_CHARACTERS = 24_000  # per query result. The real limit stays the one in config.yaml
+CHECK_TYPES = ("lookup", "totals", MULTI_HOP, TEXT_LINKS)
 
 
 class PretendLLM:
@@ -98,18 +104,39 @@ def open_arms(config: Config, llm: LLM) -> Iterator[list[AnyArm]]:
         yield [sql, vector, kg, router]
 
 
+class OneArmRun(PaidRun):
+    """For the check. With one arm there is no group of arms to keep together.
+
+    The stop before each call stays, so the limit holds.
+    """
+
+    def check_group(self, question_id: str, highest: Sequence[Sequence[Tokens]]) -> None:
+        pass
+
+
+@contextmanager
+def open_check(config: Config, llm: LLM) -> Iterator[list[AnyArm]]:
+    """The vector arm with a higher result limit, under a name of its own."""
+    changed = replace(config, llm=replace(config.llm, max_result_characters=CHECK_CHARACTERS))
+    with vector_arm(changed, llm) as arm:
+        arm.name = f"vector-{CHECK_CHARACTERS}"
+        yield [arm]
+
+
 def run(
     config: Config,
     path: Path,
     llm: LLM | None,
     paid: PaidRun | None = None,
     only: Sequence[str] | None = None,
+    check: bool = False,
 ) -> None:
     """Ask what is not saved yet, and show the scores, also if the run stops early.
 
     Without an LLM it only scores the saved answers. `only` holds the IDs of the questions to ask.
+    `check` asks only the vector arm, with a higher result limit.
     """
-    questions = development_questions()
+    questions = [q for q in development_questions() if not check or q.type in CHECK_TYPES]
     # Paths are checked against the source files. The 10-K text is not needed for that.
     facts = normalise(config.dataset.staging_path, lambda header, text: [])
     scorer = Scorer(Network(Records(facts)))
@@ -122,7 +149,7 @@ def run(
     try:
         if llm:
             before = len(saved.all())
-            with open_arms(config, llm) as arms:
+            with (open_check if check else open_arms)(config, llm) as arms:
                 to_ask = [q for q in questions if only is None or q.question_id in only]
                 run_attempts(to_ask, arms, 1, saved, paid, is_right)
             print(f"New answers: {len(saved.all()) - before}. Saved before, so not asked again: {before}.")
@@ -175,11 +202,14 @@ def parse(arguments: Sequence[str]) -> argparse.Namespace:
     parser.add_argument(
         "--questions", nargs="+", choices=ids, metavar="ID", help="ask only these questions"
     )
+    parser.add_argument("--vector-check", action="store_true", help="only the check. See above")
     given = parser.parse_args(arguments)
     if given.paid and given.round is None:
         parser.error("--paid needs --round")
     if given.round is not None and not (given.paid or given.score):
         parser.error("--round needs --paid or --score")
+    if given.vector_check and given.round is None:
+        parser.error("--vector-check needs --round, the one that it is compared with")
     limits = {"--calls": given.calls, "--most-usd": given.most_usd, "--questions": given.questions}
     for name, value in limits.items():
         if value is not None and not given.paid:
@@ -188,6 +218,8 @@ def parse(arguments: Sequence[str]) -> argparse.Namespace:
 
 
 def saved_file(given: argparse.Namespace) -> Path:
+    if given.vector_check:
+        return CHECKS / f"vector-{CHECK_CHARACTERS}-round-{given.round}.jsonl"
     name = "tuning-fake" if given.round is None else f"tuning-round-{given.round}"
     return FOLDER / f"{name}.jsonl"
 
@@ -197,13 +229,16 @@ def main(given: argparse.Namespace) -> None:
     if given.round is None:
         print("The answers come from a pretend LLM. These scores say NOTHING about the arms.\n")
     if given.score:
-        run(config, path, None)
+        run(config, path, None, check=given.vector_check)
     elif given.paid:
         spending = Spending(SPENDING, config.spending)
         config = limited(config, spending, given.most_usd)
         spending = Spending(SPENDING, config.spending)
-        paid = PaidRun(config, spending, Part.TUNING, Claude(read_key()), given.calls)
-        run(config, path, paid, paid, given.questions)
+        kind, part = PaidRun, Part.TUNING
+        if given.vector_check:
+            kind, part = OneArmRun, Part.VECTOR_CHECK
+        paid = kind(config, spending, part, Claude(read_key()), given.calls)
+        run(config, path, paid, paid, given.questions, given.vector_check)
         print(f"\n{paid.report()}")
     else:
         run(config, path, PretendLLM(development_questions()))

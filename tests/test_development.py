@@ -57,7 +57,7 @@ def test_the_report_shows_each_measure_for_each_arm(
         facts,
         [
             attempt("l1", "sql", "1", ms=10),
-            attempt("l2", "sql", "9", ms=20),
+            attempt("l2", "sql", "2 things", ms=20),
             attempt("n1", "sql", ms=30),
             attempt("t1", "sql", "1", "2", "8", "9", ms=40),
             attempt("m1", "sql", "Because.", ms=9_000),
@@ -76,6 +76,7 @@ def test_the_report_shows_each_measure_for_each_arm(
     assert rows["Average of the types"] == "50% 17%"
     assert rows["correct"] == "2 1"
     assert rows["wrong but confident"] == "2 1"
+    assert rows["format error only"] == "0 0"
     assert rows["abstained"] == "0 1"
     assert rows["reply cut off"] == "0 1"
     assert rows["no final answer"] == "0 0"

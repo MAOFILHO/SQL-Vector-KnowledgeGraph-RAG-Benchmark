@@ -111,9 +111,9 @@ A template is a tool of its own in both arms, never a part of the LLM's own quer
 
 **The router** works in two steps. First the LLM sees only the question and a short description of each engine, and chooses one or more engines. This is one more LLM reply, but not a tool call, because it reads no data. Then it answers with the schemas and tools of the chosen engines only, and at most 3 tool calls for all of them together. With one engine, this second step is exactly what the arm of that engine does. If it makes no valid choice, it gets all three engines, and the saved list of engines is empty. The tokens and time of the choice are in its totals, and are also saved on their own.
 
-**Extra test: multi-hop without ready-made tools.** It shows how much of the multi-hop result comes from the templates and how much from the queries that the LLM writes itself.
+**Extra test: multi-hop and text + links without ready-made tools.** It shows how much of these results comes from the templates and how much from the queries that the LLM writes itself.
 
-- Only the `sql` and `kg` arms, only the 40 multi-hop test questions, 3 runs each: 240 attempts.
+- Only the `sql` and `kg` arms, only the 40 multi-hop and the 20 text + links test questions, 3 runs each: 360 attempts.
 - `find_company`, `shortest_path` and `within_hops` are removed. Everything else is the same as in the frozen arms: model, effort, prompts, schema descriptions, 3 tool calls and all limits.
 - Do not tune for it separately, and do not run it on the test questions before the freeze.
 - Its answers are saved under their own arm names, `sql-no-templates` and `kg-no-templates`, so they never mix with the main results.
@@ -164,6 +164,7 @@ Use these three as unit tests for the gold-answer code. Do not use them as test 
 | Correct with proof | Type 4 only: a correct answer whose cited passages really support it, as recorded by the judge. Shown as a separate number for each arm. The main score stays "correct" |
 | Companies right, missed and wrongly added | Type 5 only: counted by code for each arm. Descriptive only |
 | Wrong but confident | Gave a wrong answer instead of abstaining. Reported separately because it harms users most |
+| Format error | An answer with the right facts that the scoring code cannot read, for example a name beside each ID. It stays wrong in the main score, and is also counted on its own for each arm. Code decides this: it reads the IDs in the answer, and accepts a name without an ID only if it is the exact stored name of one record |
 | Abstained | Said "not in the data" when an answer exists |
 | Reply cut off | A reply hit the output token limit, so there is no final answer. The question is not solved, but the attempt is marked and reported separately, never as an ordinary wrong answer |
 | Result cut | How often a query result was longer than 12,000 characters, per arm and question type |
@@ -199,7 +200,7 @@ Use these three as unit tests for the gold-answer code. Do not use them as test 
 | 6. No answer | `vector` vs `kg` |
 
 - Apply the Holm correction across these 6 tests. Everything else, including accuracy by hop depth, is descriptive only: no p-values and no claimed winner.
-- The extra test "multi-hop without ready-made tools" (section 4) is descriptive only too. Show it next to the main multi-hop result, for `sql` and `kg` with and without the templates. It is not one of the 6 main comparisons and does not change the Holm correction.
+- The extra test "without ready-made tools" (section 4) is descriptive only too. Show it next to the main multi-hop and text + links results, one type at a time, for `sql` and `kg` with and without the templates. It is not one of the 6 main comparisons and does not change the Holm correction.
 - Give 95% bootstrap intervals for each arm's score.
 - A split counts only the questions that one arm solved and the other did not. With Holm, the smallest of the 6 p-values must be at most 0.0083, which needs at least an 8–0 split (p = 0.008). A 6–0 split (p = 0.03) is significant only if the other five tests have already passed. Label any result that fails "no clear difference".
 
@@ -245,21 +246,21 @@ Each milestone works end to end before the next one starts, with one exception: 
 ## 9. Cost control
 
 - The test run is 140 questions × 4 arms × 3 runs = 1,680 attempts.
-- The extra test "multi-hop without ready-made tools" is 40 questions × 2 arms × 3 runs = 240 attempts. It runs after the main test run, so that it never uses money that the main run needs.
+- The extra test "without ready-made tools" is 60 questions (40 multi-hop, 20 text + links) × 2 arms × 3 runs = 360 attempts. It runs after the main test run, so that it never uses money that the main run needs.
 - Planning estimate, to be replaced with measured numbers in milestone 4:
 
 | Part | Calls | Input tokens | Output tokens | Cost |
 |---|---|---|---|---|
 | Test run, Haiku 5.5 | 1,680 attempts | 6.58M | 0.73M | $1.02 |
-| Extra test, Haiku 5.5: multi-hop without ready-made tools | 240 attempts | 0.94M | 0.10M | $0.15 |
+| Extra test, Haiku 5.5: multi-hop and text + links without ready-made tools | 360 attempts | 1.41M | 0.16M | $0.22 |
 | Tuning, Haiku 5.5: 4 passes × 28 questions × 4 arms | 448 attempts | 1.75M | 0.19M | $0.27 |
 | Judge, Sonnet 5.6 batch: 240 test answers | 240 calls | 0.48M | 0.12M | $1.08 |
 | Judge, Sonnet 5.6 batch: final development score (32 answers) and up to 8 answers written to check the judge, with one repeat allowed for | 80 calls | 0.16M | 0.04M | $0.36 |
-| **Total** | | **9.91M** | **1.19M** | **about $2.88** |
+| **Total** | | **10.38M** | **1.24M** | **about $2.96** |
 
 - Prices per million tokens, checked on 2026-12-28: Haiku 5.5 $0.10 input and $0.50 output (prompts up to 100,000 tokens; longer prompts cost 5 times as much); Sonnet 5.6 batch $1 input and $5 output (normal price $2 and $10).
 - Assumptions: 3,915 input and 435 output tokens per attempt (4,350 in total, from a similar published study; the 90/10 split is a guess); 2,000 input and 500 output tokens per judge call; 4 tuning passes (the owner lowered this from 10 on 2026-12-30, after the first 8 paid answers cost about 4 times the guess).
-- Main risk: thinking tokens are billed as output, and the arms run at `medium` effort. The 435 output tokens were not measured at that effort, so replace them after the first 10 paid calls. If every output were 4 times as long, the total would be about $6.80, under the limit.
+- Main risk: thinking tokens are billed as output, and the arms run at `medium` effort. The 435 output tokens were not measured at that effort, so replace them after the first 10 paid calls. If every output were 4 times as long, the total would be about $7.00, under the limit.
 - With Sonnet 5.6 for all arms, the same plan costs about $38, which is over the limit. Moving to Sonnet needs a higher limit or a smaller plan, approved by the owner.
 - Test the code with fake LLM responses. Make paid calls only for tuning, the test run, the extra test and the judge.
 - `make estimate` prints the expected cost at the current model price. Show it to the owner at each cost approval in section 8.

@@ -75,6 +75,8 @@ def show_scores(
     for outcome in Outcome:
         if outcome != Outcome.NOT_SCORED:
             _row(outcome, [str(count[outcome]) for count in counts])
+        if outcome == Outcome.WRONG:
+            _row("  format error only", [str(_format_errors(mine, asked, scorer)) for mine in arms])
 
     print("\nCompanies in the text + links answers (a description only, not a score)")
     _row("right", [str(sum(c.right for c in mine)) for mine in companies])
@@ -104,6 +106,13 @@ def _outcomes(
         outcome = scorer.outcome(question.type, question.gold, attempt.answer, judged)
         found.setdefault(question.type, []).append(outcome)
     return found
+
+
+def _format_errors(
+    attempts: Sequence[Attempt], asked: Mapping[str, Question], scorer: Scorer
+) -> int:
+    pairs = [(asked[attempt.question_id], attempt.answer) for attempt in attempts]
+    return sum(scorer.is_format_error(q.type, q.gold, answer) for q, answer in pairs)
 
 
 def _with_proof(

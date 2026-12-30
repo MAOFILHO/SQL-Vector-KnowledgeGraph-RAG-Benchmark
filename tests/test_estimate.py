@@ -8,7 +8,7 @@ import pytest
 
 from src.arms.arm import Tokens
 from src.config import load_config
-from src.estimate import remaining, show
+from src.estimate import left_for_tuning, remaining, show
 from src.spending import Part, Spending
 
 CONFIG = load_config()
@@ -25,14 +25,14 @@ def test_the_first_estimate_is_the_table_in_the_spec(tmp_path: Path) -> None:
         Part.TUNING: 448,
         Part.DEVELOPMENT_JUDGE: 80,
         Part.TEST_RUN: 1_680,
-        Part.TEST_WITHOUT_TEMPLATES: 240,
+        Part.TEST_WITHOUT_TEMPLATES: 360,
         Part.TEST_JUDGE: 240,
     }
     assert {part: round(row.usd, 2) for part, row in rows.items()} == {
         Part.TUNING: Decimal("0.27"),
         Part.DEVELOPMENT_JUDGE: Decimal("0.36"),
         Part.TEST_RUN: Decimal("1.02"),
-        Part.TEST_WITHOUT_TEMPLATES: Decimal("0.15"),
+        Part.TEST_WITHOUT_TEMPLATES: Decimal("0.22"),
         Part.TEST_JUDGE: Decimal("1.08"),
     }
 
@@ -54,6 +54,21 @@ def test_paid_answers_replace_the_guess_and_leave_less_to_do(tmp_path: Path) -> 
     assert rows[Part.TEST_JUDGE].measured_from == 2
 
 
+def test_the_vector_check_uses_money_for_tuning_but_changes_no_estimate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = spending(tmp_path)
+    now.record_answer(Part.TUNING, HAIKU, Decimal("0.001"))
+    before, left = remaining(CONFIG, now), left_for_tuning(CONFIG, now)
+    tokens = [Tokens(0, 400_000)]  # $0.20
+    now.settle(now.reserve(Part.VECTOR_CHECK, HAIKU, tokens), tokens)
+    now.record_answer(Part.VECTOR_CHECK, HAIKU, Decimal("0.20"))
+    assert remaining(CONFIG, now) == before
+    assert left_for_tuning(CONFIG, now) == left - Decimal("0.20")
+    show(CONFIG, now)
+    assert "vector check  $0.20" in capsys.readouterr().out
+
+
 def test_more_work_than_planned_is_not_negative(tmp_path: Path) -> None:
     config = replace(
         CONFIG,
@@ -72,7 +87,7 @@ def test_it_prints_spent_left_and_every_part(
     show(CONFIG, now)
     printed = capsys.readouterr().out
     assert "Spent so far" in printed and "$1.50" in printed and "$8.50" in printed
-    assert all(part in printed for part in Part)
+    assert all(part in printed for part in Part if part != Part.VECTOR_CHECK)
     assert "It fits" in printed
 
 

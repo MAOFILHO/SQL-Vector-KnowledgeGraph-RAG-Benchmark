@@ -32,6 +32,7 @@ class Part(StrEnum):
     """What the money is for."""
 
     TUNING = "tuning"
+    VECTOR_CHECK = "vector check"  # with a higher result limit. Not a tuning round
     DEVELOPMENT_JUDGE = "judge, development"
     TEST_RUN = "test run"
     TEST_WITHOUT_TEMPLATES = "test, no templates"  # the extra multi-hop test

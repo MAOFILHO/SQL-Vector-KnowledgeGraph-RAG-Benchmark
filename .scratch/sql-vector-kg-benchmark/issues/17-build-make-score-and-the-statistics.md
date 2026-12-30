@@ -13,7 +13,8 @@
 - [ ] Each arm's score has a 95% bootstrap interval with a fixed random seed
 - [ ] For meaning questions, each arm has two separate numbers: "correct", and "correct with proof" (correct, and the cited passages really support the answer). The main score and the planned comparison use "correct"
 - [ ] Accuracy by hop depth is shown as descriptive only, with no p-values or winner
-- [ ] The extra test "multi-hop without ready-made tools" (SPEC section 4) is shown next to the main multi-hop result: `sql` and `kg`, with and without the templates. It is descriptive only, with no p-value or winner. It is not one of the six main comparisons and does not change the Holm correction (tested)
+- [ ] Format errors (SPEC section 6) are counted for each arm, apart from wrong facts, and do not change the main score (tested)
+- [ ] The extra test "without ready-made tools" (SPEC section 4) is shown next to the main multi-hop and text + links results, one type at a time: `sql` and `kg`, with and without the templates. It is descriptive only, with no p-value or winner. It is not one of the six main comparisons and does not change the Holm correction (tested)
 - [ ] The table includes wrong-but-confident, abstained, time, tokens, cost and build effort
 - [ ] It reports how often each arm had a query result cut at 12,000 characters, by question type
 - [ ] It reports attempts where a reply hit the output token limit (`reply_cut_off`) separately for each arm, never as ordinary wrong answers

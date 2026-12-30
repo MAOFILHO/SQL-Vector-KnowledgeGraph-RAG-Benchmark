@@ -30,7 +30,9 @@ class Remaining:
 def cost_per_answer(config: Config, spending: Spending) -> tuple[Decimal, int]:
     """The average so far with the current model, and of how many answers. 0: it is a guess."""
     model = config.llm.arm_model
-    paid = [answer.usd for answer in spending.answers() if answer.model == model]
+    # The check has another result limit, so its answers say nothing about the cost of the others.
+    found = [a for a in spending.answers() if a.model == model and a.part != Part.VECTOR_CHECK]
+    paid = [answer.usd for answer in found]
     return _average(paid, len(paid), _guess(config, model, config.spending.plan.tokens_per_answer))
 
 
@@ -75,7 +77,8 @@ def remaining(config: Config, spending: Spending) -> list[Remaining]:
 def left_for_tuning(config: Config, spending: Spending) -> Decimal:
     """The expected cost of everything else is set aside first. Below zero: that does not fit."""
     others = sum((r.usd for r in remaining(config, spending) if r.part != Part.TUNING), Decimal(0))
-    of_its_own = config.spending.max_tuning_usd - spending.spent(Part.TUNING)
+    used = spending.spent(Part.TUNING) + spending.spent(Part.VECTOR_CHECK)
+    of_its_own = config.spending.max_tuning_usd - used
     return min(of_its_own, spending.left() - others)
 
 
@@ -84,6 +87,8 @@ def show(config: Config, spending: Spending) -> None:
     limit, left = spending.config.max_spend_usd, spending.left()
     print(f"Limit for the whole project  ${limit:.2f}  (max_spend_usd in config.yaml)")
     print(f"Spent so far                 {dollars(spending.spent())}")
+    if checked := spending.spent(Part.VECTOR_CHECK):
+        print(f"  of which the {Part.VECTOR_CHECK}  {dollars(checked)}  (part of the money for tuning)")
     if held := spending.held():
         print(f"  of which held              {dollars(held)}  (calls whose real cost is not known)")
     print(f"Left                         {dollars(left)}\n")

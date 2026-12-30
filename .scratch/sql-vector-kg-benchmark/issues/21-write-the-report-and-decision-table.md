@@ -18,7 +18,8 @@
 - [ ] This limit is stated too: many "text + links" questions ask which companies name a topic, so that every verdict is clear. That makes the text part easier for word search than a looser question would. The "meaning" questions test search by meaning
 - [ ] Results that go against the expected winners in SPEC section 5 are stated plainly
 - [ ] The report lists the unexplained Postgres result at 25 links and 3 hops (optimised style): 4.9 ms in run 1, 11.0 ms in run 2
-- [ ] The extra test "multi-hop without ready-made tools" is shown next to the main multi-hop result and is labelled descriptive only. It has no claimed winner and is not in the decision table as a planned comparison
+- [ ] The extra test "without ready-made tools" is shown next to the main multi-hop and text + links results, one type at a time, and is labelled descriptive only. It has no claimed winner and is not in the decision table as a planned comparison
+- [ ] Format errors (SPEC section 6) are shown on their own for each arm, apart from wrong facts
 - [ ] The report says that the `vector` arm has no ready-made tools, by design: they follow links, which a vector store does not have. Its tool list is therefore shorter than that of `sql` and `kg`
 
 ## Comments
