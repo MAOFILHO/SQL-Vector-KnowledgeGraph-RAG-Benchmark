@@ -17,7 +17,7 @@ from src.score.correct import (
 )
 from src.score.judge import Verdict
 
-Verdicts = Mapping[tuple[str, str, int], Verdict]  # by question ID, arm and run
+VerdictByAttempt = Mapping[tuple[str, str, int], Verdict]  # by question ID, arm and run
 
 LABEL, COLUMN = 26, 14  # characters
 
@@ -35,7 +35,7 @@ def show_scores(
     questions: Sequence[Question],
     attempts: Sequence[Attempt],
     scorer: Scorer,
-    verdicts: Verdicts | None = None,
+    verdicts: VerdictByAttempt | None = None,
 ) -> None:
     """One column per arm. `correct` in the saved attempts is not used.
 
@@ -94,7 +94,7 @@ def show_scores(
 
 
 def _outcomes(
-    attempts: Sequence[Attempt], asked: Mapping[str, Question], scorer: Scorer, verdicts: Verdicts
+    attempts: Sequence[Attempt], asked: Mapping[str, Question], scorer: Scorer, verdicts: VerdictByAttempt
 ) -> dict[str, list[Outcome]]:
     found: dict[str, list[Outcome]] = {}
     for attempt in attempts:
@@ -107,7 +107,7 @@ def _outcomes(
 
 
 def _with_proof(
-    attempts: Sequence[Attempt], asked: Mapping[str, Question], verdicts: Verdicts
+    attempts: Sequence[Attempt], asked: Mapping[str, Question], verdicts: VerdictByAttempt
 ) -> str:
     keys = [(a.question_id, a.arm, a.run) for a in attempts if asked[a.question_id].type == MEANING]
     found = [verdict for key in keys if (verdict := verdicts.get(key))]

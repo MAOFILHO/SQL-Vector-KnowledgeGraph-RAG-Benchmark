@@ -160,6 +160,9 @@ def test_written_answers_are_read_and_checked(tmp_path: Path) -> None:
     assert read_written(path, QUESTIONS) == []
     path.write_text(json.dumps({"question_id": "m1", "answer": "Snow.", "evidence_ids": ["c1"]}) + "\n")
     assert read_written(path, QUESTIONS) == [WrittenAnswer("m1", "Snow.", ["c1"])]
+    path.write_text(path.read_text() * 2)
+    with pytest.raises(CheckNotReady, match="Line 2"):
+        read_written(path, QUESTIONS)
     for wrong in ('{"question_id": "m99", "answer": "x"}', '{"question_id": "m1", "answer": " "}', "{", "[]"):
         path.write_text(wrong + "\n")
         with pytest.raises(CheckNotReady, match="Line 1"):

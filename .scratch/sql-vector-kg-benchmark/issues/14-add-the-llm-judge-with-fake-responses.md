@@ -31,3 +31,6 @@
   - A change of the judge's prompt, model or effort in `config.yaml` asks for all verdicts again, and pays for them again. The owner's scores stay valid.
   - Choices that the spec does not make: at most 8,000 output tokens per verdict; at most 40 answers in one batch, so that the highest cost of a batch fits in the money left; at most 20 cited passages per answer, because the judge must never get a full document.
   - "Not in the data" answers are judged too, because the plan counts 32 judged answers. They are easy to judge, so many of them would make the judge look better than it is. In an arm's score they count as "abstained".
+  - `--calls 10` counts per run. Running the same command again after the first 10 are judged sends 10 more, so wait for the owner's yes first.
+  - If the connection is lost while a batch is being sent, the next run looks for it at Anthropic and collects it. If it is not listed, the run stops, and the highest possible cost stays in the total. `--send-again` sends the answers once more: only after the owner's yes.
+  - A verdict that is paid for but cannot be used, for example because it was cut off, is reported. The next paid run asks for it again and pays again.

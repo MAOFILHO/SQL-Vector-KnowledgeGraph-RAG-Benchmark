@@ -162,12 +162,12 @@ def pretend(config: Config, paths: Files, facts: Facts) -> None:
     print(f"The sheet to score by hand is {paths.sheet}")
 
 
-def pay(config: Config, paths: Files, facts: Facts, max_calls: int | None) -> None:
+def pay(config: Config, paths: Files, facts: Facts, given: argparse.Namespace) -> None:
     items, verdicts = load_items(config, paths, facts), Verdicts(paths.verdicts)
     spending = Spending(SPENDING, config.spending)
     judge = Judge(config, ClaudeBatches(read_key()), verdicts, spending)
     try:
-        judge.run(items, max_calls)
+        judge.run(items, given.calls, given.send_again)
     finally:
         print(f"\n{judge.report()} Still to judge: {len(verdicts.missing(items))}.\n")
         show(config, spending)
@@ -201,6 +201,9 @@ def parse(arguments: Sequence[str]) -> argparse.Namespace:
     how.add_argument("--check", action="store_true", help="compare the judge with the owner")
     parser.add_argument("--round", type=_from_one, help="the tuning round whose answers to judge")
     parser.add_argument("--calls", type=_from_one, help="stop after judging this many answers")
+    parser.add_argument(
+        "--send-again", action="store_true", help="send a lost batch once more: ask the owner first"
+    )
     given = parser.parse_args(arguments)
     if given.paid and given.round is None:
         parser.error("--paid needs --round")
@@ -208,6 +211,8 @@ def parse(arguments: Sequence[str]) -> argparse.Namespace:
         parser.error("--round needs --paid, --sheet or --check")
     if given.calls is not None and not given.paid:
         parser.error("--calls needs --paid")
+    if given.send_again and not given.paid:
+        parser.error("--send-again needs --paid")
     return given
 
 
@@ -223,7 +228,7 @@ def main(given: argparse.Namespace, folder: Path = RESULTS) -> None:
     elif given.check:
         check(config, paths, facts)
     elif given.paid:
-        pay(config, paths, facts, given.calls)
+        pay(config, paths, facts, given)
     else:
         pretend(config, paths, facts)
 

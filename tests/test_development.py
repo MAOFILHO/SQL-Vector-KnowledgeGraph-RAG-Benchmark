@@ -10,7 +10,7 @@ from src.gold.network import Network
 from src.gold.records import Records
 from src.load.normalise import Facts
 from src.score.correct import Outcome, Scorer
-from src.score.development import Verdicts, average_of_types, show_scores
+from src.score.development import VerdictByAttempt, average_of_types, show_scores
 from src.score.judge import Verdict
 
 RIGHT, WRONG = Outcome.CORRECT, Outcome.WRONG
@@ -34,7 +34,7 @@ def shown(
     facts: Facts,
     attempts: Sequence[Attempt],
     capsys: pytest.CaptureFixture[str],
-    verdicts: Verdicts | None = None,
+    verdicts: VerdictByAttempt | None = None,
 ) -> Mapping[str, str]:
     """Each printed row, by its label."""
     show_scores(QUESTIONS, attempts, Scorer(Network(Records(facts))), verdicts)

@@ -79,7 +79,7 @@ def read_sheet(path: Path) -> dict[str, bool]:
     scores = {row[COLUMNS[-1]].strip(): (row[SCORE] or "").strip().lower() for row in rows}
     if len(rows) != SHEET_SIZE or len(scores) != SHEET_SIZE:
         raise CheckNotReady(f"The sheet must have {SHEET_SIZE} different answers, as at the start.")
-    unclear = [row["number"] for row in rows if (row[SCORE] or "").strip().lower() not in SCORES]
+    unclear = [row["number"] for row in rows if scores[row[COLUMNS[-1]].strip()] not in SCORES]
     if unclear:
         raise CheckNotReady(
             f"Write right or wrong for every answer first. Still to do: number {', '.join(unclear)}"
@@ -103,6 +103,8 @@ def read_written(path: Path, questions: Sequence[MeaningQuestion]) -> list[Writt
             raise CheckNotReady(f"Line {number} of {path} cannot be read: {error}") from error
         if answer.question_id not in known or not answer.answer.strip():
             raise CheckNotReady(f"Line {number} of {path} needs a meaning question and an answer.")
+        if answer in found:
+            raise CheckNotReady(f"Line {number} of {path} is the same as an earlier line.")
         found.append(answer)
     return found
 

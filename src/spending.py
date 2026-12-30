@@ -159,7 +159,12 @@ class Spending:
         Settling it again changes nothing.
         """
         with self._up_to_date() as file:
-            reservation = self._reservations[reservation_id]
+            reservation = self._reservations.get(reservation_id)
+            if reservation is None:
+                raise SpendingRecordIncomplete(
+                    "The spending record does not hold a call that was sent, so it is missing or "
+                    f"incomplete. Restore this file from a backup: {self._path}"
+                )
             if reservation.paid is not None:
                 return reservation.paid
             each = (

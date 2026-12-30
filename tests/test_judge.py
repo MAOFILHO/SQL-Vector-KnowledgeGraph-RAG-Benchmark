@@ -26,7 +26,13 @@ from src.score.judge import (
     WrittenAnswer,
     items_to_judge,
 )
-from src.spending import PaidCallsStopped, Part, Spending, SpendingLimitReached
+from src.spending import (
+    PaidCallsStopped,
+    Part,
+    Spending,
+    SpendingLimitReached,
+    SpendingRecordIncomplete,
+)
 
 CONFIG = load_config()
 NOW = datetime(2026, 12, 30, 12, tzinfo=UTC)
@@ -355,18 +361,44 @@ def test_a_batch_whose_id_got_lost_is_found_again(tmp_path: Path, error: Excepti
     assert spending(tmp_path).spent() == Decimal("0.0135")
 
 
-def test_a_batch_that_never_arrived_is_sent_again_only_after_a_while(tmp_path: Path) -> None:
+def test_a_lost_batch_is_sent_again_only_if_the_owner_says_so_and_stays_in_the_total(
+    tmp_path: Path,
+) -> None:
     batches, found = FakeBatches(), many(3)
     batches.fail_before = ConnectionError()
     with pytest.raises(ConnectionError):
         judge(tmp_path, batches).run(found)
     batches.fail_before = None
-    with pytest.raises(PaidCallsStopped, match="10 minutes"):
-        judge(tmp_path, batches, later=timedelta(minutes=1)).run(found)
+    held = spending(tmp_path).held()
+    for later in (timedelta(minutes=1), timedelta(days=1)):
+        with pytest.raises(PaidCallsStopped, match="--send-again"):
+            judge(tmp_path, batches, later=later).run(found)
     assert batches.batches == {}
-    judge(tmp_path, batches, later=timedelta(minutes=11)).run(found)
+    judge(tmp_path, batches).run(found, send_again=True)
     assert batches.sizes == [3]
-    assert spending(tmp_path).spent() == Decimal("0.0135")
+    assert held > Decimal("0.12")  # the replies alone: 3 x 8,000 x $5 per million
+    assert spending(tmp_path).spent() == held + Decimal("0.0135")
+
+
+def test_a_written_answer_added_above_the_others_is_the_only_one_judged(tmp_path: Path) -> None:
+    batches = FakeBatches()
+    old = tuple(WrittenAnswer("m1", f"Snow {n}.") for n in range(4))
+    judge(tmp_path, batches).run(items(written=old))
+    judge(tmp_path, batches).run(items(written=(WrittenAnswer("m1", "Hail."), *old)))
+    assert batches.sizes == [4, 1]
+
+
+def test_a_missing_spending_record_stops_the_run_with_a_clear_message(tmp_path: Path) -> None:
+    batches, found = FakeBatches(), many(3)
+    batches.stop_waiting = True
+    with pytest.raises(KeyboardInterrupt):
+        judge(tmp_path, batches).run(found)
+    batches.stop_waiting = False
+    (tmp_path / "spending.jsonl").unlink()
+    for _ in range(2):
+        with pytest.raises(SpendingRecordIncomplete, match="backup"):
+            judge(tmp_path, batches).run(many(5))
+    assert batches.sizes == [3]
 
 
 def test_a_refused_batch_costs_nothing_and_can_be_sent_later(tmp_path: Path) -> None:

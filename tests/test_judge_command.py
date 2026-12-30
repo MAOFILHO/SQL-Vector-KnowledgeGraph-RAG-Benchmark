@@ -60,7 +60,7 @@ def test_only_the_paid_flag_costs_money_and_it_needs_a_round() -> None:
     assert not parse([]).paid
     assert parse(["--paid", "--round", "1", "--calls", "10"]).calls == 10
     assert files(2).attempts.name == files(2).verdicts.name == "tuning-round-2.jsonl"
-    for wrong in (["--paid"], ["--round", "1"], ["--calls", "10"], ["--paid", "--check", "--round", "1"]):
+    for wrong in (["--paid"], ["--round", "1"], ["--calls", "10"], ["--send-again"], ["--paid", "--check", "--round", "1"]):
         with pytest.raises(SystemExit):
             parse(wrong)
 

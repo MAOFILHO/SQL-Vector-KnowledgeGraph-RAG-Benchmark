@@ -28,8 +28,6 @@ from src.spending import PaidCallsStopped, Part, Spending, cost, dollars
 
 WRITTEN = "written to check the judge"  # in place of the name of an arm
 POLL_SECONDS = 30
-# A batch that was sent just before a crash can take a moment to appear in Anthropic's list.
-LOST_AFTER = timedelta(minutes=10)
 CLOCKS_DIFFER = timedelta(hours=1)  # at most, between this computer and Anthropic
 
 VERDICT_SCHEMA = {
@@ -165,7 +163,10 @@ def _item(
         output_schema=VERDICT_SCHEMA,
     )
     return Item(
-        request_id=_hash([question.question_id, arm, run, asdict(request)])[:32],
+        # The number of a written answer changes when a line is added above it, so it is left out.
+        request_id=_hash(
+            [question.question_id, arm, None if arm == WRITTEN else run, asdict(request)]
+        )[:32],
         question_id=question.question_id,
         arm=arm,
         run=run,
@@ -285,16 +286,30 @@ class Judge:
         self._calls = 0
         self._paid = Decimal(0)
 
-    def run(self, items: Sequence[Item], max_calls: int | None = None) -> None:
+    def run(
+        self, items: Sequence[Item], max_calls: int | None = None, send_again: bool = False
+    ) -> None:
         """Judge what has no verdict yet, but at most `max_calls` answers.
 
-        A batch from an earlier run is collected first, and counts in `max_calls`.
+        A batch from an earlier run is collected first, and counts in `max_calls`. If Anthropic
+        does not list it, the run stops. With `send_again`, which is for the owner to decide, its
+        answers are sent once more, and its highest cost stays in the total.
         """
         collected = 0
         for batch in self._verdicts.open_batches():
             if self._was_sent(batch):
                 collected += len(batch.items)
                 self._collect(batch)
+            elif send_again:
+                self._verdicts.save("closed", key=batch.key)  # not settled: it may be billed
+            else:
+                raise PaidCallsStopped(
+                    f"An earlier run lost its connection while it was sending a batch of "
+                    f"{len(batch.items)} answers, and Anthropic does not list that batch. Nothing "
+                    "was sent now. Wait 10 minutes and start again, because the list can be late. "
+                    "If the message stays the same, ask the owner. --send-again sends the answers "
+                    "once more, and the highest cost of the lost batch stays in the total."
+                )
         # Decided once. An answer whose verdict fails is not paid for again in the same run.
         to_send = self._verdicts.missing(items)
         if max_calls is not None:
@@ -369,12 +384,6 @@ class Judge:
             if {result.request_id for result in self._batches.results(sent.batch_id)} == wanted:
                 self._found(batch, sent.batch_id)
                 return True
-        if self._now() - batch.started < LOST_AFTER:
-            raise PaidCallsStopped(
-                "An earlier run stopped while it was sending a batch, and Anthropic does not list "
-                "that batch yet. Start again in 10 minutes. Nothing was sent now."
-            )
-        self._close(batch, [])  # it never arrived, so it costs nothing
         return False
 
     def _wait(self, batch_id: str) -> None:
