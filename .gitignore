@@ -4,6 +4,10 @@ data/
 .venv/
 __pycache__/
 .run.lock
+.judge.lock
 results/attempts/example.jsonl
 results/attempts/tuning-fake.jsonl
+results/attempts/judge-fake.jsonl
+results/verdicts/judge-fake.jsonl
+results/judge-check/judge-fake*
 results/spending.jsonl

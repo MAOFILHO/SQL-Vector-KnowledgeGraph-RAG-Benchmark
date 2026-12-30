@@ -2,7 +2,7 @@ FROM ?= Lockheed Martin
 TO ?= Cheniere Energy
 HOPS ?= 1
 
-.PHONY: up down load questions ask router tune templates estimate speed speed-sweep test typecheck
+.PHONY: up down load questions ask router tune judge judge-check templates estimate speed speed-sweep test typecheck
 
 up: ## Start the databases and wait until they are ready
 	uv run python -m src.containers up -d --wait
@@ -24,6 +24,12 @@ router: up ## Show the router arm combining links and text for one development q
 
 tune: up ## Score all arms on the development questions, with a pretend LLM. Costs nothing. src/tune.py has the paid way
 	uv run python -m src.tune
+
+judge: ## Judge pretend answers to the meaning questions with a pretend judge. Costs nothing. src/judge.py has the paid way
+	uv run python -m src.judge
+
+judge-check: ## Compare the pretend judge with the scores that you wrote in the sheet of `make judge`. Costs nothing
+	uv run python -m src.judge --check
 
 templates: up ## Show the query templates of the sql and kg arms. Costs nothing. Try FROM="Ecolab" TO="Cigna" HOPS=2
 	uv run python -m src.show_templates "$(FROM)" "$(TO)" $(HOPS)

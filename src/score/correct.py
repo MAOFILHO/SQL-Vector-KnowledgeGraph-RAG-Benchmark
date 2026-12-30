@@ -17,7 +17,7 @@ class Outcome(StrEnum):
     ABSTAINED = "abstained"  # although the data holds the answer
     CUT_OFF = "reply cut off"  # at the output token limit, so there is no final answer
     NO_ANSWER = "no final answer"  # for another reason, such as no calls left
-    NOT_SCORED = "not scored"  # code cannot score meaning
+    NOT_SCORED = "not scored"  # a meaning answer without a verdict of the judge
 
 
 @dataclass(frozen=True)
@@ -33,20 +33,25 @@ class Scorer:
     def __init__(self, network: Network) -> None:
         self._network = network  # from the source files, not from an engine
 
-    def outcome(self, type_: str, gold: Sequence[str], answer: Answer) -> Outcome:
+    def outcome(
+        self, type_: str, gold: Sequence[str], answer: Answer, judged: bool | None = None
+    ) -> Outcome:
+        """`judged` is the verdict of the LLM judge. It is used for meaning questions only."""
         if type_ not in TYPES:
             raise ValueError(f"There is no question type {type_!r}.")
-        if type_ == MEANING:
+        if type_ == MEANING and judged is None:
             return Outcome.NOT_SCORED
-        if bool(gold) == (type_ == NO_ANSWER):
+        if type_ != MEANING and bool(gold) == (type_ == NO_ANSWER):
             raise ValueError(f"A {type_} question cannot have the right answer {list(gold)}.")
         if answer.reply_cut_off:
             return Outcome.CUT_OFF
         if answer.abstained:
-            return Outcome.ABSTAINED if gold else Outcome.CORRECT
+            return Outcome.CORRECT if type_ == NO_ANSWER else Outcome.ABSTAINED
         if not any(item.strip() for item in answer.answer):
             return Outcome.NO_ANSWER
-        if type_ == MULTI_HOP:
+        if type_ == MEANING:
+            right = judged is True
+        elif type_ == MULTI_HOP:
             start, end = int(gold[0]), int(gold[-1])
             right = self._network.is_shortest_path(answer.answer, start, end)
         else:

@@ -6,7 +6,18 @@ from decimal import Decimal
 from statistics import mean, median
 
 from src.attempts import Attempt, Question
-from src.score.correct import TEXT_LINKS, TYPES, Companies, Outcome, Scorer, count_companies
+from src.score.correct import (
+    MEANING,
+    TEXT_LINKS,
+    TYPES,
+    Companies,
+    Outcome,
+    Scorer,
+    count_companies,
+)
+from src.score.judge import Verdict
+
+Verdicts = Mapping[tuple[str, str, int], Verdict]  # by question ID, arm and run
 
 LABEL, COLUMN = 26, 14  # characters
 
@@ -15,14 +26,22 @@ def average_of_types(outcomes: Mapping[str, Sequence[Outcome]]) -> float | None:
     """One number per arm. Every type has the same weight, however many questions it has."""
     shares = []
     for found in outcomes.values():
-        scored = [outcome for outcome in found if outcome != Outcome.NOT_SCORED]
-        if scored:
-            shares.append(scored.count(Outcome.CORRECT) / len(scored))
+        if found and Outcome.NOT_SCORED not in found:
+            shares.append(found.count(Outcome.CORRECT) / len(found))
     return mean(shares) if shares else None
 
 
-def show_scores(questions: Sequence[Question], attempts: Sequence[Attempt], scorer: Scorer) -> None:
-    """One column per arm. The verdicts saved with the attempts are not used."""
+def show_scores(
+    questions: Sequence[Question],
+    attempts: Sequence[Attempt],
+    scorer: Scorer,
+    verdicts: Verdicts | None = None,
+) -> None:
+    """One column per arm. `correct` in the saved attempts is not used.
+
+    Without the judge's verdicts, meaning is not scored.
+    """
+    verdicts = verdicts or {}
     asked = {question.question_id: question for question in questions}
     by_arm: dict[str, list[Attempt]] = {}
     for attempt in attempts:
@@ -32,7 +51,7 @@ def show_scores(questions: Sequence[Question], attempts: Sequence[Attempt], scor
         print("There are no saved answers to score.")
         return
     arms = list(by_arm.values())
-    outcomes = [_outcomes(mine, asked, scorer) for mine in arms]
+    outcomes = [_outcomes(mine, asked, scorer, verdicts) for mine in arms]
     companies = [_companies(mine, asked) for mine in arms]
 
     print(f"Development score\n\n{'':<{LABEL}}{''.join(f'{arm:<{COLUMN}}' for arm in by_arm).rstrip()}")
@@ -47,8 +66,12 @@ def show_scores(questions: Sequence[Question], attempts: Sequence[Attempt], scor
     ]
     _row("Average of the types", ["-" if a is None else f"{a:.0%}" for a in averages])
 
+    if verdicts:
+        print("\nMeaning answers that are correct and also have proof (a separate number)")
+        _row("correct with proof", [_with_proof(mine, asked, verdicts) for mine in arms])
+
     counts = [Counter(o for found in mine.values() for o in found) for mine in outcomes]
-    print("\nWhat happened to the answers that code can score")
+    print("\nWhat happened to the answers that have a score")
     for outcome in Outcome:
         if outcome != Outcome.NOT_SCORED:
             _row(outcome, [str(count[outcome]) for count in counts])
@@ -71,14 +94,25 @@ def show_scores(questions: Sequence[Question], attempts: Sequence[Attempt], scor
 
 
 def _outcomes(
-    attempts: Sequence[Attempt], asked: Mapping[str, Question], scorer: Scorer
+    attempts: Sequence[Attempt], asked: Mapping[str, Question], scorer: Scorer, verdicts: Verdicts
 ) -> dict[str, list[Outcome]]:
     found: dict[str, list[Outcome]] = {}
     for attempt in attempts:
         question = asked[attempt.question_id]
-        outcome = scorer.outcome(question.type, question.gold, attempt.answer)
+        verdict = verdicts.get((attempt.question_id, attempt.arm, attempt.run))
+        judged = verdict.correct if verdict else None
+        outcome = scorer.outcome(question.type, question.gold, attempt.answer, judged)
         found.setdefault(question.type, []).append(outcome)
     return found
+
+
+def _with_proof(
+    attempts: Sequence[Attempt], asked: Mapping[str, Question], verdicts: Verdicts
+) -> str:
+    keys = [(a.question_id, a.arm, a.run) for a in attempts if asked[a.question_id].type == MEANING]
+    found = [verdict for key in keys if (verdict := verdicts.get(key))]
+    proven = sum(verdict.correct is True and verdict.supported is True for verdict in found)
+    return f"{proven} of {len(keys)}" if len(found) == len(keys) else "not scored"
 
 
 def _companies(attempts: Sequence[Attempt], asked: Mapping[str, Question]) -> list[Companies]:

@@ -91,6 +91,17 @@ class LLMConfig:
 
 
 @dataclass(frozen=True)
+class JudgeConfig:
+    """The model is `judge_model`."""
+
+    effort: str
+    max_output_tokens: int  # per answer to judge, thinking included
+    most_in_a_batch: int
+    most_passages: int  # cited by one answer
+    prompt: str
+
+
+@dataclass(frozen=True)
 class Price:
     """In dollars per million tokens."""
 
@@ -140,6 +151,7 @@ class Config:
     dataset: DatasetConfig
     llm: LLMConfig
     judge_model: str
+    judge: JudgeConfig
     spending: SpendingConfig
 
 
@@ -152,6 +164,7 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
         dataset=DatasetConfig(**{**dataset, "path": ROOT / dataset["path"]}),
         llm=LLMConfig(**raw["llm"]),
         judge_model=raw["judge_model"],
+        judge=JudgeConfig(**raw["judge"]),
         spending=_spending(raw["spending"]),
     )
 

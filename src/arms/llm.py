@@ -3,6 +3,7 @@
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 
 # Messages and blocks have the shape of the Anthropic Messages API.
@@ -17,6 +18,7 @@ class Request:
     system: str
     messages: list[dict[str, Any]]
     tools: list[dict[str, Any]]
+    output_schema: dict[str, Any] | None = None  # the reply is JSON of this shape. Judge only
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,34 @@ class LLM(Protocol):
     def reply(self, request: Request) -> Reply: ...
 
 
+@dataclass(frozen=True)
+class BatchResult:
+    request_id: str
+    reply: Reply | None  # None: there is no reply, and it was not billed
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class SentBatch:
+    batch_id: str
+    created_at: datetime
+    requests: int
+
+
+class Batches(Protocol):
+    """The Message Batches API. Only `send` costs money."""
+
+    def send(self, requests: dict[str, Request]) -> str:
+        """Send them all at once, by request ID, and return the batch ID."""
+        ...
+
+    def ended(self, batch_id: str) -> bool: ...
+
+    def results(self, batch_id: str) -> list[BatchResult]: ...
+
+    def sent_since(self, time: datetime) -> list[SentBatch]: ...
+
+
 # What the API adds to a request with tools, with room to spare: it documents 286 tokens.
 ADDED_BY_THE_API = 2_000
 
@@ -44,7 +74,7 @@ def most_input_tokens(request: Request) -> int:
     """
     replies = sum(message["role"] == "assistant" for message in request.messages)
     others = [message for message in request.messages if message["role"] != "assistant"]
-    sent = _size([request.system, request.tools, others])
+    sent = _size([request.system, request.tools, request.output_schema, others])
     return sent + replies * request.max_output_tokens + ADDED_BY_THE_API
 
 

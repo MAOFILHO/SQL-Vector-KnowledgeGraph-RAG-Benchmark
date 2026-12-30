@@ -10,7 +10,8 @@ from src.gold.network import Network
 from src.gold.records import Records
 from src.load.normalise import Facts
 from src.score.correct import Outcome, Scorer
-from src.score.development import average_of_types, show_scores
+from src.score.development import Verdicts, average_of_types, show_scores
+from src.score.judge import Verdict
 
 RIGHT, WRONG = Outcome.CORRECT, Outcome.WRONG
 QUESTIONS = [
@@ -30,10 +31,13 @@ def attempt(question_id: str, arm: str, *given: str, cut_off: bool = False, ms: 
 
 
 def shown(
-    facts: Facts, attempts: Sequence[Attempt], capsys: pytest.CaptureFixture[str]
+    facts: Facts,
+    attempts: Sequence[Attempt],
+    capsys: pytest.CaptureFixture[str],
+    verdicts: Verdicts | None = None,
 ) -> Mapping[str, str]:
     """Each printed row, by its label."""
-    show_scores(QUESTIONS, attempts, Scorer(Network(Records(facts))))
+    show_scores(QUESTIONS, attempts, Scorer(Network(Records(facts))), verdicts)
     lines = capsys.readouterr().out.splitlines()
     return {line[:26].strip(): " ".join(line[26:].split()) for line in lines if line[26:].strip()}
 
@@ -92,3 +96,29 @@ def test_an_unfinished_arm_gets_no_single_number(
     assert rows["Questions answered"] == "1 of 5"
     assert rows["lookup"] == "1 of 1"
     assert rows["no-answer"] == rows["Average of the types"] == "-"
+
+
+def verdict(arm: str, correct: bool, supported: bool | None) -> Verdict:
+    return Verdict("id", "m1", arm, 1, False, "x", 1, 1, correct, supported, "", "", "judge")
+
+
+def test_judged_meaning_answers_count_and_proof_is_a_separate_number(
+    facts: Facts, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arms = ("proven", "unproven", "wrong", "abstained")
+    given = [attempt("m1", arm, *(["Because."] if arm != "abstained" else [])) for arm in arms]
+    verdicts = {
+        ("m1", "proven", 1): verdict("proven", True, True),
+        ("m1", "unproven", 1): verdict("unproven", True, False),
+        ("m1", "wrong", 1): verdict("wrong", False, None),
+        ("m1", "abstained", 1): verdict("abstained", True, True),  # code knows better
+    }
+    rows = shown(facts, given, capsys, verdicts)
+    assert rows["meaning"] == "1 of 1 1 of 1 0 of 1 0 of 1"
+    assert rows["wrong but confident"] == "0 0 1 0"
+    assert rows["abstained"] == "0 0 0 1"
+
+
+def test_a_partly_judged_type_does_not_count_in_the_average() -> None:
+    outcomes = {"lookup": [RIGHT, WRONG], "meaning": [RIGHT, Outcome.NOT_SCORED]}
+    assert average_of_types(outcomes) == 0.5

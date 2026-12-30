@@ -1,12 +1,14 @@
-"""Paid calls. The real LLM client, and the rules that every paid run of the arms follows.
+"""Paid calls. The real LLM clients, and the rules that every paid run of the arms follows.
 
-Use `Claude` only inside a `PaidRun`. The judge sends batches, not single calls: it uses
-`Spending.reserve` and `Spending.settle` itself.
+Use `Claude` only inside a `PaidRun`. `ClaudeBatches` is for the judge, which sends batches, not
+single calls: src/score/judge.py uses `Spending.reserve` and `Spending.settle` itself.
 """
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
@@ -15,7 +17,7 @@ import anthropic
 import httpx2
 
 from src.arms.arm import Tokens
-from src.arms.llm import LLM, Reply, Request, most_input_tokens
+from src.arms.llm import LLM, BatchResult, Reply, Request, SentBatch, most_input_tokens
 from src.config import ROOT, Config
 from src.estimate import cost_per_answer
 from src.spending import (
@@ -75,39 +77,122 @@ class Claude:
     """The real LLM. It never repeats a call by itself: `PaidRun` does, where the money is counted."""
 
     def __init__(self, key: str, http_client: httpx2.Client | None = None) -> None:
-        self._client = anthropic.Anthropic(
-            api_key=key,
-            base_url="https://api.anthropic.com",
-            max_retries=0,  # the SDK's own retries would be hidden from the spending total
-            http_client=http_client,
-        )
+        self._client = _client(key, http_client)
 
     def reply(self, request: Request) -> Reply:
-        body: dict[str, Any] = {
-            "model": request.model,
-            "max_tokens": request.max_output_tokens,
-            "inference_geo": "global",  # a workspace can default to "us", which costs 10% more
-            "thinking": {"type": "adaptive"},
-            "output_config": {"effort": request.effort},
-            "system": request.system,
-            "messages": request.messages,
-            "tools": request.tools,
-        }
+        with _refusals():
+            message = self._client.messages.create(**_body(request))
+        return _reply(cast(anthropic.types.Message, message))
+
+
+class ClaudeBatches:
+    """The real Message Batches API. It never repeats a call by itself."""
+
+    def __init__(self, key: str, http_client: httpx2.Client | None = None) -> None:
+        self._batches = _client(key, http_client).messages.batches
+
+    def send(self, requests: dict[str, Request]) -> str:
+        body: Any = [{"custom_id": id_, "params": _body(r)} for id_, r in requests.items()]
+        with _refusals():
+            return self._batches.create(requests=body).id
+
+    def ended(self, batch_id: str) -> bool:
+        with _refusals():
+            return self._batches.retrieve(batch_id).processing_status == "ended"
+
+    def results(self, batch_id: str) -> list[BatchResult]:
+        """In any order. Only a request that succeeded is billed."""
+        found = []
+        with _refusals():
+            for item in self._batches.results(batch_id):
+                if item.result.type == "succeeded":
+                    found.append(BatchResult(item.custom_id, _reply(item.result.message)))
+                else:
+                    error: str = item.result.type
+                    if item.result.type == "errored":
+                        error += f": {item.result.error.error.message}"
+                    found.append(BatchResult(item.custom_id, None, error))
+        return found
+
+    def sent_since(self, time: datetime) -> list[SentBatch]:
+        found = []
+        with _refusals():
+            for batch in self._batches.list(limit=100):  # the newest first
+                if batch.created_at < time:
+                    break
+                counts = batch.request_counts
+                total = (
+                    counts.processing
+                    + counts.succeeded
+                    + counts.errored
+                    + counts.canceled
+                    + counts.expired
+                )
+                found.append(SentBatch(batch.id, batch.created_at, total))
+        return found
+
+
+def _client(key: str, http_client: httpx2.Client | None) -> anthropic.Anthropic:
+    return anthropic.Anthropic(
+        api_key=key,
+        base_url="https://api.anthropic.com",
+        max_retries=0,  # the SDK's own retries would be hidden from the spending total
+        http_client=http_client,
+    )
+
+
+def _body(request: Request) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "model": request.model,
+        "max_tokens": request.max_output_tokens,
+        "inference_geo": "global",  # a workspace can default to "us", which costs 10% more
+        "thinking": {"type": "adaptive"},
+        "output_config": {"effort": request.effort},
+        "system": request.system,
+        "messages": request.messages,
+    }
+    if request.tools:
+        body["tools"] = request.tools
+    if request.output_schema:
+        body["output_config"]["format"] = {"type": "json_schema", "schema": request.output_schema}
+    return body
+
+
+def _reply(message: anthropic.types.Message) -> Reply:
+    usage = message.usage
+    cached = (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
+    return Reply(
+        content=[block.to_dict(mode="json") for block in message.content],
+        input_tokens=usage.input_tokens + cached,
+        output_tokens=usage.output_tokens,
+        model=message.model,
+        stop_reason=message.stop_reason or "",
+    )
+
+
+@contextmanager
+def _refusals() -> Iterator[None]:
+    try:
+        yield
+    except anthropic.APIStatusError as error:
+        if refused := _refusal(error):
+            raise refused from error
+        raise
+
+
+def when_not_busy[T](send: Callable[[], T], sleep: Callable[[float], None]) -> T:
+    """Send it. While the API is too busy to take it, wait and send it again."""
+    for wait in (*RETRY_WAITS, None):
         try:
-            message = cast(anthropic.types.Message, self._client.messages.create(**body))
-        except anthropic.APIStatusError as error:
-            if refused := _refusal(error):
-                raise refused from error
-            raise
-        usage = message.usage
-        cached = (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
-        return Reply(
-            content=[block.to_dict(mode="json") for block in message.content],
-            input_tokens=usage.input_tokens + cached,
-            output_tokens=usage.output_tokens,
-            model=message.model,
-            stop_reason=message.stop_reason or "",
-        )
+            return send()
+        except Busy as busy:
+            if wait is None:
+                raise NotBilled(
+                    f"Stopped: the API is still busy after {len(RETRY_WAITS)} retries. Start "
+                    f"again later. Saved answers are not paid for again. {busy}"
+                ) from busy
+            sleep(max(wait, busy.retry_after))
+    raise AssertionError("the last try returns or raises")
 
 
 def _refusal(error: anthropic.APIStatusError) -> NotBilled | None:
@@ -158,21 +243,15 @@ class PaidRun:
 
     def reply(self, request: Request) -> Reply:
         """One paid call. While the API is too busy to take it, wait and send it again."""
-        start = time.perf_counter()
-        for wait in (*RETRY_WAITS, None):
+        start = sent = time.perf_counter()
+
+        def send() -> Reply:
+            nonlocal sent
             sent = time.perf_counter()
-            try:
-                reply = self._reply_once(request)
-            except Busy as busy:
-                if wait is None:
-                    raise NotBilled(
-                        f"Stopped: the API is still busy after {len(RETRY_WAITS)} retries. Start "
-                        f"again later. Saved answers are not paid for again. {busy}"
-                    ) from busy
-                self._sleep(max(wait, busy.retry_after))
-            else:
-                return replace(reply, waiting_ms=(sent - start) * 1000)
-        raise AssertionError("the last try returns or raises")
+            return self._reply_once(request)
+
+        reply = when_not_busy(send, self._sleep)
+        return replace(reply, waiting_ms=(sent - start) * 1000)
 
     def _reply_once(self, request: Request) -> Reply:
         """Send it, if its highest possible cost fits in what is left."""

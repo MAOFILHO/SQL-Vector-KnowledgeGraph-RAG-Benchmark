@@ -1,6 +1,7 @@
-"""Stop the speed track and the test run from running at the same time (CLAUDE.md, SPEC section 8).
+"""Stop two runs from working at the same time.
 
-Both must do their work inside `run_alone`.
+The speed track and the test run must both do their work inside `run_alone`, with the default lock
+(CLAUDE.md, SPEC section 8). The judge has a lock of its own.
 """
 
 import fcntl
@@ -18,7 +19,9 @@ class AlreadyRunning(Exception):
 
 
 @contextmanager
-def run_alone(name: str, path: Path = LOCK) -> Iterator[None]:
+def run_alone(
+    name: str, path: Path = LOCK, why: str = "each would distort the other's times"
+) -> Iterator[None]:
     """Hold the lock. The system frees it when the process ends, even after a crash."""
     with path.open("a+", encoding="utf-8") as file:
         try:
@@ -28,7 +31,7 @@ def run_alone(name: str, path: Path = LOCK) -> Iterator[None]:
             running = file.read() or "another run"
             raise AlreadyRunning(
                 f"The {name} cannot start: the {running} is active, "
-                "and each would distort the other's times. Wait until it ends."
+                f"and {why}. Wait until it ends."
             ) from None
         file.truncate(0)
         file.write(name)
