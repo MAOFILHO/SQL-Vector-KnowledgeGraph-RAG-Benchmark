@@ -63,6 +63,15 @@ class ToolCall:
 
 
 @dataclass(frozen=True)
+class Routing:
+    """How the router chose its engines. These tokens and this time are in the totals too."""
+
+    engines: list[str]  # empty: it made no valid choice, so it got all of them
+    tokens: Tokens
+    ms: float
+
+
+@dataclass(frozen=True)
 class Answer:
     answer: list[str]  # empty but not abstained: the arm gave no final answer
     evidence_ids: list[str]
@@ -74,6 +83,7 @@ class Answer:
     reply_cut_off: bool  # a reply hit max_output_tokens, so there is no final answer
     calls: list[ToolCall]
     api_waiting_ms: float = 0  # while the API was too busy; not in `total_ms`
+    routing: Routing | None = None  # router arm only
 
 
 _STRINGS = {"type": "array", "items": {"type": "string"}}
@@ -103,6 +113,8 @@ class Arm:
         self, name: str, schema: str, tools: Sequence[Tool], llm: LLM, config: LLMConfig
     ) -> None:
         self.name = name
+        self.schema = schema
+        self.tools = list(tools)
         self._system = f"{config.answer_prompt}\n{schema}"
         self._tools = {tool.name: tool for tool in tools}
         self._llm = llm

@@ -2,7 +2,7 @@ FROM ?= Lockheed Martin
 TO ?= Cheniere Energy
 HOPS ?= 1
 
-.PHONY: up down load questions ask templates estimate speed speed-sweep test typecheck
+.PHONY: up down load questions ask router templates estimate speed speed-sweep test typecheck
 
 up: ## Start the databases and wait until they are ready
 	uv run python -m src.containers up -d --wait
@@ -18,6 +18,9 @@ questions: ## Write the questions and their gold answers from the source files. 
 
 ask: up ## Ask all arms one example question, with fake LLM responses and real database queries. Costs nothing
 	uv run python -m src.ask
+
+router: up ## Show the router arm combining links and text for one development question, with a fake LLM. Costs nothing
+	uv run python -m src.ask --router
 
 templates: up ## Show the query templates of the sql and kg arms. Costs nothing. Try FROM="Ecolab" TO="Cigna" HOPS=2
 	uv run python -m src.show_templates "$(FROM)" "$(TO)" $(HOPS)

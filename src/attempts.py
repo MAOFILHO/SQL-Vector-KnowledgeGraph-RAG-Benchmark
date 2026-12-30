@@ -8,7 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
-from src.arms.arm import Answer, Tokens, ToolCall
+from src.arms.arm import Answer, Routing, Tokens, ToolCall
 from src.score.correct import is_correct
 
 
@@ -122,7 +122,11 @@ def _read(raw: dict[str, Any]) -> Attempt:
     answer = raw["answer"]
     calls = [ToolCall(**call) for call in answer["calls"]]
     tokens = Tokens(**answer["tokens"])
-    return Attempt(**{**raw, "answer": Answer(**{**answer, "calls": calls, "tokens": tokens})})
+    routing = answer.get("routing")  # answers saved before the router existed do not have it
+    if routing:
+        routing = Routing(**{**routing, "tokens": Tokens(**routing["tokens"])})
+    read = {**answer, "calls": calls, "tokens": tokens, "routing": routing}
+    return Attempt(**{**raw, "answer": Answer(**read)})
 
 
 def _remove_cut_off_line(path: Path) -> None:

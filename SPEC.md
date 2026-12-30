@@ -109,6 +109,8 @@ The `kg` arm may use query templates as tools (`find_company`, `shortest_path`, 
 
 A template is a tool of its own in both arms, never a part of the LLM's own query. Neo4j Community cannot offer it inside free Cypher, so the `sql` arm must not have it inside free SQL. The SQL functions therefore belong to a separate read-only Postgres user, and the user that runs the LLM's own SQL has no permission to use them. A test confirms this.
 
+**The router** works in two steps. First the LLM sees only the question and a short description of each engine, and chooses one or more engines. This is one more LLM reply, but not a tool call, because it reads no data. Then it answers with the schemas and tools of the chosen engines only, and at most 3 tool calls for all of them together. With one engine, this second step is exactly what the arm of that engine does. If it makes no valid choice, it gets all three engines, and the saved list of engines is empty. The tokens and time of the choice are in its totals, and are also saved on their own.
+
 **Extra test: multi-hop without ready-made tools.** It shows how much of the multi-hop result comes from the templates and how much from the queries that the LLM writes itself.
 
 - Only the `sql` and `kg` arms, only the 40 multi-hop test questions, 3 runs each: 240 attempts.
@@ -287,7 +289,7 @@ data/          downloaded, gitignored
 references/    cloned repos and earlier scripts, gitignored
 ```
 
-Every arm has one function: `answer(question) -> {answer, evidence_ids, abstained, tokens, db_ms, total_ms}`. The answer also holds `model`, `reply_cut_off`, `api_waiting_ms` and `calls`: each tool call with its result, `result_cut`, `original_length`, `original_length_at_least` and time.
+Every arm has one function: `answer(question) -> {answer, evidence_ids, abstained, tokens, db_ms, total_ms}`. The answer also holds `model`, `reply_cut_off`, `api_waiting_ms` and `calls`: each tool call with its result, `result_cut`, `original_length`, `original_length_at_least` and time. For the router it also holds `routing`: the chosen `engines`, and the `tokens` and `ms` of the choice.
 
 ## 11. How to use the reference repos
 

@@ -1,4 +1,4 @@
-"""The three arms side by side, and the kg arm, with fake LLMs. Needs `make up`.
+"""The arms side by side, the router arm on real engines, and the kg arm, with fake LLMs. Needs `make up`.
 
 Postgres and Neo4j hold all the facts here. The vector store holds a small part of them.
 """
@@ -18,9 +18,10 @@ from neo4j import Query
 from src.arms.arm import Answer, Arm, EngineNotIdle, ToolCall
 from src.arms.kg import kg_arm
 from src.arms.llm import LLM, FakeLLM, Request, Step, call_tool
+from src.arms.router import ROUTING_PROMPT, router_arm
 from src.arms.sql import sql_arm
 from src.arms.vector import vector_arm
-from src.ask import CYPHER, EXAMPLE, ask
+from src.ask import CYPHER, EXAMPLE, ask, ask_router
 from src.attempts import Attempts, Question, run_attempts
 from src.config import ROOT, Config, load_config
 from src.gold.network import Network
@@ -76,7 +77,7 @@ def loaded(facts: Facts) -> Iterator[Config]:
 # --- side by side ---
 
 
-def test_the_example_command_shows_and_saves_three_answers(
+def test_the_example_command_shows_and_saves_four_answers(
     loaded: Config, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tmp_path / "example.jsonl"
@@ -84,10 +85,11 @@ def test_the_example_command_shows_and_saves_three_answers(
     shown = [line.split() for line in capsys.readouterr().out.splitlines()]
     attempts = Attempts(path).all()
     assert [c.result for a in attempts for c in a.answer.calls if c.failed] == []
-    assert ["Arm", "sql", "vector", "kg"] in shown
-    assert ["Correct", "yes", "yes", "yes"] in shown
-    assert ["LLM", "fake", "fake", "fake"] in shown
-    assert [a.arm for a in attempts] == ["sql", "vector", "kg"]
+    assert ["Arm", "sql", "vector", "kg", "router"] in shown
+    assert ["Engines", "sql", "vector", "kg", "chose", "sql"] in shown
+    assert ["Correct", "yes", "yes", "yes", "yes"] in shown
+    assert ["LLM", "fake", "fake", "fake", "fake"] in shown
+    assert [a.arm for a in attempts] == ["sql", "vector", "kg", "router"]
     for attempt in attempts:
         answer = attempt.answer
         assert attempt.correct and 0 < answer.db_ms <= answer.total_ms
@@ -97,7 +99,7 @@ def test_the_example_command_shows_and_saves_three_answers(
         assert all(e.startswith("insider_link:") for e in answer.evidence_ids)
     saved = path.read_text()
     ask(loaded, path)
-    assert "not asked again: 3" in capsys.readouterr().out
+    assert "not asked again: 4" in capsys.readouterr().out
     assert path.read_text() == saved
 
 
@@ -144,6 +146,63 @@ def test_the_arms_get_descriptions_of_similar_length(loaded: Config) -> None:
         own_tools.append(schema + len(json.dumps(own)))
     for lengths in (schemas, own_tools):
         assert max(lengths) <= 1.2 * min(lengths), lengths
+
+
+# --- the router arm ---
+
+
+def test_the_router_combines_links_and_text_in_one_answer(
+    loaded: Config, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A development question: links from the graph, then a word search in Postgres."""
+    path = tmp_path / "example.jsonl"
+    ask_router(loaded, path)
+    shown = [line.split() for line in capsys.readouterr().out.splitlines()]
+    assert ["Engines", "chose", "sql,", "kg"] in shown
+    [attempt] = Attempts(path).all()
+    answer = attempt.answer
+    assert attempt.correct and attempt.question_id == "dev-text-links-01"
+    assert answer.routing and answer.routing.engines == ["sql", "kg"]
+    assert [call.name for call in answer.calls] == ["kg_find_company", "kg_within_hops", "run_sql"]
+    with connect_arms(loaded.postgres) as database:
+        cited = database.execute(
+            "SELECT DISTINCT company_cik::text FROM chunks WHERE chunk_id = ANY(%s)",
+            [answer.evidence_ids],
+        ).fetchall()
+    assert sorted(cik for [cik] in cited) == sorted(answer.answer)
+
+
+def test_the_router_can_use_all_three_engines_for_one_question(loaded: Config) -> None:
+    llm = FakeLLM(
+        [
+            call_tool("choose_engines", {"engines": ["sql", "vector", "kg"]}),
+            call_tool("run_sql", {"query": "SELECT 1 AS n"}),
+            call_tool("search", {"query": "MCDONALDS CORP", "limit": 1}),
+            call_tool("run_cypher", {"query": "RETURN 1 AS n"}),
+            DONE,
+        ]
+    )
+    with router_arm(loaded, llm) as router:
+        answer = router.answer("Which one?")
+    assert [call.failed for call in answer.calls] == [False] * 3
+    # Every tool of the three arms is there, and no two have the same name.
+    names = [tool["name"] for tool in llm.requests[1].tools]
+    both = [f"{engine}_{name}" for engine in WITH_TEMPLATES for name in TEMPLATES]
+    assert sorted(names) == sorted(["run_sql", "search", "run_cypher", *both, "answer"])
+
+
+def test_the_own_sql_of_the_router_cannot_use_a_template_or_write(loaded: Config) -> None:
+    queries = ["SELECT * FROM templates.within_hops(936468, 3)", "DELETE FROM filings RETURNING *"]
+    steps = [call_tool("run_sql", {"query": query}) for query in queries]
+    choice = call_tool("choose_engines", {"engines": ["sql"]})
+    with router_arm(loaded, FakeLLM([choice, *steps, DONE])) as router:
+        calls = router.answer("Which one?").calls
+    assert [call.failed for call in calls] == [True, True]
+    assert "permission denied" in calls[0].result
+
+
+def test_the_choice_is_made_with_a_prompt_that_names_every_engine() -> None:
+    assert all(f"\n{name}: " in ROUTING_PROMPT for name in ARMS)
 
 
 # --- the query templates of the sql and kg arms ---
