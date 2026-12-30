@@ -1,6 +1,6 @@
 # 18: Run and score the test questions (paid)
 
-**What to build:** The four frozen arms answer the 140 test questions 3 times each, the judge scores the meaning answers, and `make score` prints the real results.
+**What to build:** The four frozen arms answer the 140 test questions 3 times each, the judge scores the meaning answers, and `make score` prints the real results. Then `sql` and `kg` answer the 40 multi-hop test questions again without the ready-made tools (the extra test in SPEC section 4).
 
 **Blocked by:** 17 (Build make score and the statistics)
 
@@ -13,6 +13,8 @@
 - [ ] The speed track and the test run (ticket 18) never run at the same time. Check that no speed run is active before starting
 - [ ] Before timing starts, the same number of warm-up queries runs for every arm. They are not recorded
 - [ ] All 1,680 attempts are saved. Arm calls are normal API calls, not batches
+- [ ] After the main run: the extra test runs on the 40 multi-hop test questions, with `sql-no-templates` and `kg-no-templates` only, 3 runs each. All 240 attempts are saved under these names and recorded as `Part.TEST_WITHOUT_TEMPLATES`. Its cost is part of the estimate shown at the start
+- [ ] Apart from the three removed tools, these two arms are the same as the frozen `sql` and `kg` arms. The extra test uses the same warm-up, lock and stop rules, and runs `sql` and `kg` on one question and repeat before the next
 - [ ] A restart does not pay for any saved attempt again. The run stops at the spend limit
 - [ ] The judge scores the 240 meaning answers in batches. Code scores all other types
 - [ ] `make score` gives identical numbers twice with no LLM calls

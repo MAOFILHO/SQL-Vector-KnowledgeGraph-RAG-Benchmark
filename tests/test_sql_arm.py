@@ -26,7 +26,7 @@ def loaded(facts: Facts) -> Iterator[Config]:
     def remove() -> None:
         with connect_admin(PROJECT.postgres, autocommit=True) as admin:
             admin.execute(f"DROP DATABASE IF EXISTS {NAME} WITH (FORCE)")
-            admin.execute(f"DROP ROLE IF EXISTS {NAME}")
+            admin.execute(f"DROP ROLE IF EXISTS {NAME}, {NAME}_templates")
 
     remove()
     with connect_admin(PROJECT.postgres, autocommit=True) as admin:

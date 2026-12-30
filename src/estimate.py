@@ -56,6 +56,9 @@ def remaining(config: Config, spending: Spending) -> list[Remaining]:
             )
         ),
         Part.TEST_RUN: plan.test_questions * plan.arms * plan.test_runs,
+        Part.TEST_WITHOUT_TEMPLATES: (
+            plan.questions_without_templates * plan.arms_without_templates * plan.test_runs
+        ),
         Part.TEST_JUDGE: plan.judged_test_questions * plan.arms * plan.test_runs,
     }
     answer, judge_call = cost_per_answer(config, spending), cost_per_judge_call(config, spending)

@@ -39,6 +39,11 @@ class PostgresConfig:
         """The vector arm's database. A query in one database cannot read the other."""
         return replace(self, database=self.vector_database)
 
+    @property
+    def for_templates(self) -> "PostgresConfig":
+        """The user that runs the query templates. The LLM's own SQL runs as `arms_user`."""
+        return replace(self, arms_user=f"{self.arms_user}_templates")
+
 
 @dataclass(frozen=True)
 class Neo4jConfig:
@@ -109,6 +114,8 @@ class PlanConfig:
     test_questions: int
     judged_test_questions: int
     test_runs: int
+    arms_without_templates: int  # sql and kg, in the extra multi-hop test
+    questions_without_templates: int
     development_questions: int
     judged_development_questions: int
     answers_written_to_check_the_judge: int  # wrong on purpose. The most that can be needed

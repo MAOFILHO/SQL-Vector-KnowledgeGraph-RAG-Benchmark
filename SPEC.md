@@ -107,6 +107,16 @@ questions + gold answers -> runner -> saved answers -> scorer -> report
 
 The `kg` arm may use query templates as tools (`find_company`, `shortest_path`, `within_hops`) as well as free Cypher. If it does, the `sql` arm gets the same operations as SQL functions. Reason: a student project (`CodeAlekh/vector-vs-graph-rag`) reports about 10% accuracy with LLM-written Cypher, so a free-Cypher test alone would measure the LLM, not the graph.
 
+A template is a tool of its own in both arms, never a part of the LLM's own query. Neo4j Community cannot offer it inside free Cypher, so the `sql` arm must not have it inside free SQL. The SQL functions therefore belong to a separate read-only Postgres user, and the user that runs the LLM's own SQL has no permission to use them. A test confirms this.
+
+**Extra test: multi-hop without ready-made tools.** It shows how much of the multi-hop result comes from the templates and how much from the queries that the LLM writes itself.
+
+- Only the `sql` and `kg` arms, only the 40 multi-hop test questions, 3 runs each: 240 attempts.
+- `find_company`, `shortest_path` and `within_hops` are removed. Everything else is the same as in the frozen arms: model, effort, prompts, schema descriptions, 3 tool calls and all limits.
+- Do not tune for it separately, and do not run it on the test questions before the freeze.
+- Its answers are saved under their own arm names, `sql-no-templates` and `kg-no-templates`, so they never mix with the main results.
+- It is descriptive only: see section 6.
+
 ## 5. Questions: 140 test + 28 development
 
 20 test questions per type, except multi-hop, which has 40. 4 development questions per type, except meaning, which has 8, so that the owner can check the judge on 30 different answers.
@@ -187,6 +197,7 @@ Use these three as unit tests for the gold-answer code. Do not use them as test 
 | 6. No answer | `vector` vs `kg` |
 
 - Apply the Holm correction across these 6 tests. Everything else, including accuracy by hop depth, is descriptive only: no p-values and no claimed winner.
+- The extra test "multi-hop without ready-made tools" (section 4) is descriptive only too. Show it next to the main multi-hop result, for `sql` and `kg` with and without the templates. It is not one of the 6 main comparisons and does not change the Holm correction.
 - Give 95% bootstrap intervals for each arm's score.
 - A split counts only the questions that one arm solved and the other did not. With Holm, the smallest of the 6 p-values must be at most 0.0083, which needs at least an 8–0 split (p = 0.008). A 6–0 split (p = 0.03) is significant only if the other five tests have already passed. Label any result that fails "no clear difference".
 
@@ -215,7 +226,7 @@ Each milestone works end to end before the next one starts, with one exception: 
 | 2 | Thin slice: 1 lookup question through 3 arms, with fake LLM responses | Three answers side by side in the terminal | Real database queries run; correct, time and (fake) tokens are saved for each arm; spend tracking and hard stop are tested |
 | 3 | Question set and gold answers | A reviewable `questions.csv` | Worked examples pass; type 6 answers checked absent; owner approves types 4 and 5 |
 | 4 | All four arms, including the router, tuned on development questions | Development score per arm | Router choice is logged for each question; judge check passed; prompts frozen and commit recorded |
-| 5 | Test run and scoring | `make score` prints the results table | Re-scoring gives identical numbers with no LLM calls |
+| 5 | Test run and scoring | `make score` prints the results table | The extra test without ready-made tools is saved too. Re-scoring gives identical numbers with no LLM calls |
 | 6 | Speed track with Neo4j | Chart: where graph becomes faster than SQL | All engines return the same answers |
 | 7 | Report and README | Decision table, limits, one-command re-run | A fresh clone reproduces the tables |
 
@@ -232,23 +243,25 @@ Each milestone works end to end before the next one starts, with one exception: 
 ## 9. Cost control
 
 - The test run is 140 questions × 4 arms × 3 runs = 1,680 attempts.
+- The extra test "multi-hop without ready-made tools" is 40 questions × 2 arms × 3 runs = 240 attempts. It runs after the main test run, so that it never uses money that the main run needs.
 - Planning estimate, to be replaced with measured numbers in milestone 4:
 
 | Part | Calls | Input tokens | Output tokens | Cost |
 |---|---|---|---|---|
 | Test run, Haiku 5.5 | 1,680 attempts | 6.58M | 0.73M | $1.02 |
+| Extra test, Haiku 5.5: multi-hop without ready-made tools | 240 attempts | 0.94M | 0.10M | $0.15 |
 | Tuning, Haiku 5.5: 10 passes × 28 questions × 4 arms | 1,120 attempts | 4.38M | 0.49M | $0.68 |
 | Judge, Sonnet 5.6 batch: 240 test answers | 240 calls | 0.48M | 0.12M | $1.08 |
 | Judge, Sonnet 5.6 batch: final development score (32 answers) and up to 8 answers written to check the judge, with one repeat allowed for | 80 calls | 0.16M | 0.04M | $0.36 |
-| **Total** | | **11.61M** | **1.38M** | **about $3.15** |
+| **Total** | | **12.54M** | **1.48M** | **about $3.29** |
 
 - Prices per million tokens, checked on 2026-12-28: Haiku 5.5 $0.10 input and $0.50 output (prompts up to 100,000 tokens; longer prompts cost 5 times as much); Sonnet 5.6 batch $1 input and $5 output (normal price $2 and $10).
 - Assumptions: 3,915 input and 435 output tokens per attempt (4,350 in total, from a similar published study; the 90/10 split is a guess); 2,000 input and 500 output tokens per judge call; 10 tuning passes.
-- Main risk: thinking tokens are billed as output, and the arms run at `medium` effort. The 435 output tokens were not measured at that effort, so replace them after the first 10 paid calls. If every output were 4 times as long, the total would be about $7.40, under the limit.
-- With Sonnet 5.6 for all arms, the same plan costs about $36, which is over the limit. Moving to Sonnet needs a higher limit or a smaller plan, approved by the owner.
-- Test the code with fake LLM responses. Make paid calls only for tuning, the test run and the judge.
+- Main risk: thinking tokens are billed as output, and the arms run at `medium` effort. The 435 output tokens were not measured at that effort, so replace them after the first 10 paid calls. If every output were 4 times as long, the total would be about $7.70, under the limit.
+- With Sonnet 5.6 for all arms, the same plan costs about $38, which is over the limit. Moving to Sonnet needs a higher limit or a smaller plan, approved by the owner.
+- Test the code with fake LLM responses. Make paid calls only for tuning, the test run, the extra test and the judge.
 - `make estimate` prints the expected cost at the current model price. Show it to the owner at each cost approval in section 8.
-- `max_spend_usd` in `config.yaml` is a total for the whole project, not per run. Default: 10. It covers tuning, the test run and the judge together, for all arms including the router.
+- `max_spend_usd` in `config.yaml` is a total for the whole project, not per run. Default: 10. It covers tuning, the test run, the extra test and the judge together, for all arms including the router.
 - Record the cost of every paid call in one saved running total that survives restarts. All paid calls stop when the total reaches the limit. A batch cannot be stopped at an exact cost, so before sending one, check that its highest possible cost fits in what is left.
 - The total is in `results/spending.jsonl`, which is not in git. Every saved paid answer or judge verdict also holds its own cost, as `paid_usd`. If the record is missing, or its total is lower than the cost of the saved answers, make no paid call and tell the owner.
 - **Busy API.** If the API refuses a call because of rate limits (429) or overload (529), wait and send it again, up to 5 times: after 5, 10, 20, 40 and 80 seconds, or longer if its `retry-after` header says so. Then stop the run. Also stop at once if the header asks for more than 10 minutes, if the API says not to retry, or if Anthropic's own monthly limit is reached, because waiting does not help then. A refused call costs nothing, so its reservation is released: Anthropic bills "only for successful API calls" ([help centre](https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-claude-api-usage), read on 2026-12-29).

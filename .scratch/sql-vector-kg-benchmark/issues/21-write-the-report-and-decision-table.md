@@ -18,3 +18,9 @@
 - [ ] This limit is stated too: many "text + links" questions ask which companies name a topic, so that every verdict is clear. That makes the text part easier for word search than a looser question would. The "meaning" questions test search by meaning
 - [ ] Results that go against the expected winners in SPEC section 5 are stated plainly
 - [ ] The report lists the unexplained Postgres result at 25 links and 3 hops (optimised style): 4.9 ms in run 1, 11.0 ms in run 2
+- [ ] The extra test "multi-hop without ready-made tools" is shown next to the main multi-hop result and is labelled descriptive only. It has no claimed winner and is not in the decision table as a planned comparison
+- [ ] The report says that the `vector` arm has no ready-made tools, by design: they follow links, which a vector store does not have. Its tool list is therefore shorter than that of `sql` and `kg`
+
+## Comments
+
+- 2026-12-29 (from ticket 11): the setup of `tests/test_neo4j.py` failed once in a full `make test`, with an error from the Neo4j driver. It passed alone and in the next full run, and the full error was not saved, so the cause is not known. If the Neo4j setup failure happens again, save the full error (the complete output of `make test`) and add it here.

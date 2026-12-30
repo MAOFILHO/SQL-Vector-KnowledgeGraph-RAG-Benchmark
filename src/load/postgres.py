@@ -86,8 +86,8 @@ ANALYZE companies, insiders, filings, insider_links, subsidiaries, chunks;
 """
 
 # The query templates of the sql arm. src/arms/templates.py describes them, and src/arms/kg.py has
-# the same ones in Cypher. They are in their own schema, which the LLM is not told about: the kg
-# arm cannot use a template inside its own queries, so the sql arm should not do so either.
+# the same ones in Cypher. The kg arm cannot use a template inside its own queries, so the LLM's own
+# SQL may not either: only the user in `for_templates` can use this schema.
 TEMPLATES = """
 DROP SCHEMA IF EXISTS templates CASCADE;
 CREATE SCHEMA templates;
@@ -268,7 +268,8 @@ def storage_bytes(admin: Connection) -> int:
 
 def create_templates(admin: Connection, config: PostgresConfig) -> None:
     admin.execute(TEMPLATES)
-    user = sql.Identifier(config.arms_user)
+    set_up_arms_user(admin, config.for_templates)
+    user = sql.Identifier(config.for_templates.arms_user)
     admin.execute(sql.SQL("GRANT USAGE ON SCHEMA templates TO {}").format(user))
 
 

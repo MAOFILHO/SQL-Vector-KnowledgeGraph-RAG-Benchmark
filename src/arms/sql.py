@@ -36,6 +36,7 @@ company_cik, issuer_cik and parent_cik refer to companies.cik. Compare names wit
 @contextmanager
 def sql_arm(config: Config, llm: LLM) -> Iterator[Arm]:
     database = ReadOnlyPostgres(config.postgres, config.llm)
+    for_templates = ReadOnlyPostgres(config.postgres.for_templates, config.llm)
 
     def run(arguments: dict[str, Any]) -> Result:
         return database.run(query_text(arguments))
@@ -53,16 +54,17 @@ def sql_arm(config: Config, llm: LLM) -> Iterator[Arm]:
         )
         # The templates are functions in the database. See TEMPLATES in src/load/postgres.py.
         templates = template_tools(
-            find_company=lambda words: database.run(
+            find_company=lambda words: for_templates.run(
                 "SELECT * FROM templates.find_company(%s)", [words]
             ),
-            shortest_path=lambda start, end: database.run(
+            shortest_path=lambda start, end: for_templates.run(
                 "SELECT * FROM templates.shortest_path(%s, %s)", [start, end]
             ),
-            within_hops=lambda start, hops: database.run(
+            within_hops=lambda start, hops: for_templates.run(
                 "SELECT * FROM templates.within_hops(%s, %s)", [start, hops]
             ),
         )
         yield Arm("sql", SCHEMA, [tool, *templates], llm, config.llm)
     finally:
         database.close()
+        for_templates.close()

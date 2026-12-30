@@ -25,12 +25,14 @@ def test_the_first_estimate_is_the_table_in_the_spec(tmp_path: Path) -> None:
         Part.TUNING: 1_120,
         Part.DEVELOPMENT_JUDGE: 80,
         Part.TEST_RUN: 1_680,
+        Part.TEST_WITHOUT_TEMPLATES: 240,
         Part.TEST_JUDGE: 240,
     }
     assert {part: round(row.usd, 2) for part, row in rows.items()} == {
         Part.TUNING: Decimal("0.68"),
         Part.DEVELOPMENT_JUDGE: Decimal("0.36"),
         Part.TEST_RUN: Decimal("1.02"),
+        Part.TEST_WITHOUT_TEMPLATES: Decimal("0.15"),
         Part.TEST_JUDGE: Decimal("1.08"),
     }
 

@@ -34,6 +34,7 @@ class Part(StrEnum):
     TUNING = "tuning"
     DEVELOPMENT_JUDGE = "judge, development"
     TEST_RUN = "test run"
+    TEST_WITHOUT_TEMPLATES = "test, no templates"  # the extra multi-hop test
     TEST_JUDGE = "judge, test"
 
 

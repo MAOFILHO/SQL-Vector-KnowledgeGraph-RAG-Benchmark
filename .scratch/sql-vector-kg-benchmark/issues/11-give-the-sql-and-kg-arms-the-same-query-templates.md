@@ -18,7 +18,7 @@
 
 - 2026-12-29: Done, with fake LLM responses and no paid calls. `make templates` shows both arms. Notes for later tickets:
   - `template_tools` in `src/arms/templates.py` holds the names, inputs, descriptions and input checks once, for both arms. The queries are in `TEMPLATES` in `src/load/postgres.py` (SQL functions, made by `make load`) and in `src/arms/kg.py` (Cypher).
-  - The SQL functions are in their own schema, `templates`, and the LLM is not told about it. Reason: the kg arm cannot use a template inside its own Cypher, so the sql arm should not get that advantage. The **router (ticket 12)** should not mention the schema either. It is hidden, not blocked: a query that names `templates.within_hops` would work, and the error of a template that hits the time limit shows that name. When tuning (ticket 15), check that no saved query uses it.
+  - The kg arm cannot use a template inside its own Cypher, so the LLM's own SQL cannot use one either. The SQL functions are in their own schema, `templates`, and only a separate read-only user (`for_templates` in `src/config.py`) may use it. At first they were only hidden. They are blocked since the owner's question on the same day. The **router (ticket 12)** must run its own SQL as the normal arms user too.
   - `within_hops` takes at most 10 board hops. Large lists are cut at 12,000 characters, as every result is.
   - The schema descriptions of all three arms are still of similar length. The `vector` arm has no templates, so its tool list is now shorter than that of the other two.
   - Tests use the worked example in the SPEC, some known companies and the development questions.

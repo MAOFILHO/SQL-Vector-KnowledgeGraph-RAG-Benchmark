@@ -11,6 +11,7 @@ from itertools import batched
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 from neo4j import Query
 
@@ -26,7 +27,7 @@ from src.gold.network import Network
 from src.gold.records import Records
 from src.load.neo4j import admin_session
 from src.load.normalise import Facts
-from src.load.postgres import connect_admin, load_postgres
+from src.load.postgres import connect_admin, connect_arms, load_postgres
 from src.load.vector import Embedder, load_vector
 from src.show_templates import NoSuchCompany, TemplateFailed, show
 from tests.neo4j_container import loaded_container
@@ -52,7 +53,7 @@ def loaded(facts: Facts) -> Iterator[Config]:
         with connect_admin(PROJECT.postgres, autocommit=True) as admin:
             for name in (NAME, VECTOR_NAME):
                 admin.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
-            admin.execute(f"DROP ROLE IF EXISTS {NAME}")
+            admin.execute(f"DROP ROLE IF EXISTS {NAME}, {NAME}_templates")
 
     remove()
     postgres = replace(
@@ -336,11 +337,36 @@ def test_the_time_limit_stops_a_template(loaded: Config) -> None:
     assert kg.failed and "stopped at the limit" in kg.result
 
 
-def test_sql_templates_are_not_offered_inside_free_sql(loaded: Config) -> None:
-    """The LLM of the kg arm cannot use a template inside its own query either."""
-    call = call_tool("run_sql", {"query": "SELECT * FROM within_hops(936468, 3)"})
-    with sql_arm(loaded, FakeLLM([call, DONE])) as arm:
-        assert arm.answer("Which one?").calls[0].failed
+@pytest.mark.parametrize(
+    ("query", "error"),
+    [
+        ("SELECT * FROM within_hops(936468, 3)", "does not exist"),
+        ("SELECT * FROM templates.find_company(ARRAY['ecolab'])", "permission denied"),
+        ("SELECT * FROM templates.shortest_path(936468, 3570)", "permission denied"),
+        ("SELECT * FROM templates.within_hops(936468, 3)", "permission denied"),
+        ("SELECT * FROM templates.companies_by_hops(936468, 3)", "permission denied"),
+        (f"SET ROLE {NAME}_templates", "permission denied"),
+    ],
+)
+def test_the_llms_own_sql_cannot_use_a_template(loaded: Config, query: str, error: str) -> None:
+    """The LLM of the kg arm cannot use one inside its own query either."""
+    steps = [
+        call_tool("find_company", {"name": "Ecolab"}),
+        call_tool("run_sql", {"query": query}),
+        call_tool("find_company", {"name": "Ecolab"}),
+    ]
+    with sql_arm(loaded, FakeLLM([*steps, DONE])) as arm:
+        before, own, after = arm.answer("Which one?").calls
+    assert own.failed and error in own.result
+    assert rows(before) == rows(after) != []
+
+
+def test_the_user_of_the_templates_cannot_write_and_has_the_same_limit(loaded: Config) -> None:
+    with connect_arms(loaded.postgres.for_templates) as templates:
+        assert templates.execute("SHOW statement_timeout").fetchone() == ("30s",)
+        templates.execute("SET TRANSACTION READ WRITE")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            templates.execute("DELETE FROM filings")
 
 
 def test_the_templates_command_shows_both_arms(
