@@ -27,3 +27,5 @@
 ## Comments
 
 - 2026-12-28 (from ticket 19): run the test run inside `run_alone("test run")` from `src/lock.py`. The speed track uses the same lock, so the two cannot run at the same time.
+- 2026-12-30 (from ticket 17): the commands are at the top of `src/test_run.py`: `main --paid --calls 10`, `main --paid`, `extra --paid`, `judge --paid --calls 10`, `judge --paid`. They check the freeze, the lock and the money, and do the warm-up. A timeout or server error stops the run on purpose (SPEC section 9): run the same command again.
+- 2026-12-30 (from ticket 17): after the judge, the owner runs `make second-check` in their own terminal. Until it is finished, nobody opens or prints `results/verdicts/test-run.jsonl`, or the meaning answers in `results/attempts/test-run.jsonl`.

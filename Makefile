@@ -5,7 +5,7 @@ FILES ?=
 
 SHELL := /bin/bash
 
-.PHONY: up down load questions ask router tune judge judge-check templates estimate speed speed-sweep test typecheck
+.PHONY: up down load questions ask router tune judge judge-check rehearsal score score-rehearsal second-check practice templates estimate speed speed-sweep test typecheck
 
 up: ## Start the databases and wait until they are ready
 	uv run python -m src.containers up -d --wait
@@ -33,6 +33,21 @@ judge: ## Judge pretend answers to the meaning questions with a pretend judge. C
 
 judge-check: ## Compare the pretend judge with the scores that you wrote in the sheet of `make judge`. Costs nothing
 	uv run python -m src.judge --check
+
+rehearsal: up ## Run the whole test run with a pretend LLM and judge, and score it. Costs nothing. Everything goes in rehearsal/
+	uv run python -m src.rehearsal
+
+score: ## Show the results of the test run, from the saved answers. No LLM. src/test_run.py has the paid test run
+	uv run python -m src.score
+
+score-rehearsal: ## Show the results of the last rehearsal again
+	uv run python -m src.score --rehearsal
+
+second-check: ## Score 15 meaning answers yourself, after the test run and the judge. Without any AI
+	uv run python -m src.second_check
+
+practice: ## Try the second check on pretend answers. Needs `make rehearsal` first
+	uv run python -m src.second_check --practice
 
 templates: up ## Show the query templates of the sql and kg arms. Costs nothing. Try FROM="Ecolab" TO="Cigna" HOPS=2
 	uv run python -m src.show_templates "$(FROM)" "$(TO)" $(HOPS)
