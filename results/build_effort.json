@@ -4,11 +4,11 @@
     "storage_bytes": 68829184
   },
   "vector": {
-    "load_seconds": 269.0,
+    "load_seconds": 265.2,
     "storage_bytes": 234528768
   },
   "kg": {
-    "load_seconds": 14.0,
-    "storage_bytes": 57802752
+    "load_seconds": 14.1,
+    "storage_bytes": 57798656
   }
 }
