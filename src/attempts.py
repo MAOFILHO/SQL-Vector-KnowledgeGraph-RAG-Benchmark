@@ -2,7 +2,7 @@
 
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -16,7 +16,8 @@ from src.score.correct import is_correct
 class Question:
     question_id: str
     text: str
-    gold: list[str]  # never shown to an arm. Empty: the dataset has no answer
+    gold: list[str]  # never shown to an arm. Empty: no answer in the dataset, or a meaning question
+    type: str = "lookup"  # one of TYPES in src/score/correct.py
 
 
 @dataclass(frozen=True)
@@ -24,9 +25,13 @@ class Attempt:
     question_id: str
     arm: str
     run: int
-    correct: bool
+    correct: bool | None  # None: code cannot score it
     answer: Answer
     paid_usd: str = "0"  # its real cost, exact. `Spending` checks its own total against these
+
+
+def _matches_gold(question: Question, answer: Answer) -> bool | None:
+    return is_correct(answer, question.gold)
 
 
 class AnyArm(Protocol):
@@ -87,11 +92,13 @@ def run_attempts(
     runs: int,
     saved: Attempts,
     paid: Paid | None = None,
+    is_right: Callable[[Question, Answer], bool | None] = _matches_gold,
 ) -> list[Attempt]:
     """Every question, arm and run once. Attempts that are already saved are not repeated.
 
     All arms answer a question before the next one starts. So if money stops the run, every arm
     has answered the same questions. Without `paid`, there is no check of what the run can cost.
+    `is_right` decides what is saved as `correct`. The default only fits IDs, numbers and sets.
     """
     groups = [(run, question) for run in range(1, runs + 1) for question in questions]
 
@@ -109,7 +116,7 @@ def run_attempts(
             if paid:
                 paid.start_answer()
             answer = arm.answer(question.text)
-            correct = is_correct(answer, question.gold)
+            correct = is_right(question, answer)
             usd = str(paid.answer_usd()) if paid else "0"
             saved.save(Attempt(question.question_id, arm.name, run, correct, answer, usd))
             if paid:

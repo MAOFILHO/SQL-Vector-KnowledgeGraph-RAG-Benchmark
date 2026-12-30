@@ -24,6 +24,7 @@ from src.arms.vector import vector_arm
 from src.ask import CYPHER, EXAMPLE, ask, ask_router
 from src.attempts import Attempts, Question, run_attempts
 from src.config import ROOT, Config, load_config
+from src.development import development_questions
 from src.gold.network import Network
 from src.gold.records import Records
 from src.load.neo4j import admin_session
@@ -31,6 +32,8 @@ from src.load.normalise import Facts
 from src.load.postgres import connect_admin, connect_arms, load_postgres
 from src.load.vector import Embedder, load_vector
 from src.show_templates import NoSuchCompany, TemplateFailed, show
+from src.tune import PretendLLM, run
+from tests.hidden_files import hidden_files_closed
 from tests.neo4j_container import loaded_container
 from tests.small_facts import small_counts, small_facts
 
@@ -146,6 +149,21 @@ def test_the_arms_get_descriptions_of_similar_length(loaded: Config) -> None:
         own_tools.append(schema + len(json.dumps(own)))
     for lengths in (schemas, own_tools):
         assert max(lengths) <= 1.2 * min(lengths), lengths
+
+
+# --- the tuning command ---
+
+
+def test_tuning_on_real_engines_never_opens_the_test_questions(
+    loaded: Config, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "tuning.jsonl"
+    with hidden_files_closed():
+        run(loaded, path, PretendLLM(development_questions()))
+    attempts = Attempts(path).all()
+    assert len(attempts) == 4 * 28
+    assert [call.result for a in attempts for call in a.answer.calls if call.failed] == []
+    assert "Average of the types      55%           55%           55%           55%" in capsys.readouterr().out
 
 
 # --- the router arm ---

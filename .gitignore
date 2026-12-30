@@ -5,4 +5,5 @@ data/
 __pycache__/
 .run.lock
 results/attempts/example.jsonl
+results/attempts/tuning-fake.jsonl
 results/spending.jsonl

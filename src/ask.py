@@ -22,6 +22,7 @@ from src.arms.sql import sql_arm
 from src.arms.vector import vector_arm
 from src.attempts import AnyArm, Attempt, Attempts, Question, run_attempts
 from src.config import ROOT, Config, load_config
+from src.development import development_questions
 
 SAVED = ROOT / "results/attempts/example.jsonl"
 
@@ -108,12 +109,6 @@ def answer_with_chunks(request: Request) -> list[Block]:
     return _answer(request, {str(cik): chunk_id for cik, chunk_id in rows_of(request)})
 
 
-def development_question(question_id: str) -> Question:
-    lines = (ROOT / "questions/dev.jsonl").read_text(encoding="utf-8").splitlines()
-    [found] = [q for q in map(json.loads, lines) if q["question_id"] == question_id]
-    return Question(question_id, found["text"], found["gold"])
-
-
 def ask(config: Config, path: Path) -> None:
     own_sql = [call_tool("run_sql", {"query": SQL}), answer_from_rows]
     with (
@@ -134,7 +129,8 @@ def ask_router(config: Config, path: Path) -> None:
         answer_with_chunks,
     ]
     with router_arm(config, FakeLLM(steps)) as router:
-        _ask_and_show(development_question(LINKS_AND_TEXT), [router], path)
+        [question] = [q for q in development_questions() if q.question_id == LINKS_AND_TEXT]
+        _ask_and_show(question, [router], path)
 
 
 def _ask_and_show(question: Question, arms: Sequence[AnyArm], path: Path) -> None:
