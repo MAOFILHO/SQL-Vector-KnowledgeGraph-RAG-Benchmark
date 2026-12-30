@@ -18,6 +18,7 @@ from neo4j import Query
 from src.arms.arm import Answer, Arm, EngineNotIdle, ToolCall
 from src.arms.kg import kg_arm
 from src.arms.llm import LLM, FakeLLM, Request, Step, call_tool
+from src.arms.no_templates import arms_without_templates
 from src.arms.router import ROUTING_PROMPT, router_arm
 from src.arms.sql import sql_arm
 from src.arms.vector import vector_arm
@@ -629,3 +630,45 @@ def test_the_kg_arm_cannot_write(loaded: Config, query: str) -> None:
 def test_text_that_cannot_be_encoded_is_only_a_failed_call(loaded: Config) -> None:
     calls = cypher(loaded, "RETURN \ud800", "RETURN 7 AS n")
     assert [c.failed for c in calls] == [True, False]
+
+
+# --- the extra test: sql and kg without the templates ---
+
+
+def test_without_templates_only_the_three_tools_are_gone(loaded: Config) -> None:
+    llm = FakeLLM([DONE] * 2)
+    with arms_without_templates(loaded, llm) as arms:
+        for arm in arms:
+            arm.answer("Which one?")
+    assert [arm.name for arm in arms] == ["sql-no-templates", "kg-no-templates"]
+    for name, request in zip(WITH_TEMPLATES, llm.requests, strict=True):
+        normal = failed_calls(loaded, name)[0][0]
+        kept = [tool for tool in normal.tools if tool["name"] not in TEMPLATES]
+        assert len(normal.tools) == len(kept) + 3
+        # Same prompt, schema, question, model, effort and limits.
+        assert request == replace(normal, tools=kept)
+
+
+def test_without_templates_own_queries_work_and_template_calls_fail(
+    loaded: Config, tmp_path: Path
+) -> None:
+    question = Question("example", "Which one?", ["1"], "lookup")
+    path = tmp_path / "attempts.jsonl"
+    own = {"sql": ("run_sql", "SELECT 1 AS n"), "kg": ("run_cypher", "RETURN 1 AS n")}
+    steps = [
+        step
+        for tool, query in own.values()
+        for step in (
+            call_tool("find_company", {"name": "Ecolab"}),
+            call_tool(tool, {"query": query}),
+            DONE,
+        )
+    ]
+    with arms_without_templates(loaded, FakeLLM(steps)) as arms:
+        run_attempts([question], arms, 1, Attempts(path))
+    saved = Attempts(path).all()
+    assert [attempt.arm for attempt in saved] == ["sql-no-templates", "kg-no-templates"]
+    for attempt in saved:
+        assert [call.failed for call in attempt.answer.calls] == [True, False]
+        assert "no tool named find_company" in attempt.answer.calls[0].result
+        assert attempt.correct
