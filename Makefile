@@ -5,7 +5,7 @@ FILES ?=
 
 SHELL := /bin/bash
 
-.PHONY: up down load questions ask router tune judge judge-check rehearsal score score-rehearsal second-check practice templates estimate speed speed-sweep test typecheck
+.PHONY: up down load questions ask router tune judge judge-check rehearsal score score-rehearsal report second-check practice templates estimate speed speed-sweep test typecheck
 
 up: ## Start the databases and wait until they are ready
 	uv run python -m src.containers up -d --wait
@@ -42,6 +42,9 @@ score: ## Show the results of the test run, from the saved answers. No LLM. src/
 
 score-rehearsal: ## Show the results of the last rehearsal again
 	uv run python -m src.score --rehearsal
+
+report: ## Write REPORT.md and its charts from the saved results. No LLM and no database
+	uv run python -m src.report
 
 second-check: ## Score 15 meaning answers yourself, after the test run and the judge. Without any AI
 	uv run python -m src.second_check

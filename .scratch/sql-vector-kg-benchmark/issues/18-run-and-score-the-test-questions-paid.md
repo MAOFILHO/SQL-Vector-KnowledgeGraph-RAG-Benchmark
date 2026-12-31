@@ -6,8 +6,8 @@
 
 **Status:** resolved
 
-- [ ] **Stop:** show the updated cost estimate and wait for the owner's yes before the first paid call
-- [ ] **Stop:** before the run starts, compare the estimated cost with the money left. If it does not fit, stop and ask the owner
+- [x] **Stop:** show the updated cost estimate and wait for the owner's yes before the first paid call
+- [x] **Stop:** before the run starts, compare the estimated cost with the money left. If it does not fit, stop and ask the owner
 - [x] All four arms run on one question and repeat before the next one starts, so that if spending stops the run, every arm has answered the same questions
 - [x] The run refuses to start if any frozen file differs from `freeze.json`. Call `check_frozen()` from `src/freeze.py` first, before the warm-up. `Spending.reserve` also checks it before the first paid call
 - [x] The speed track and the test run (ticket 18) never run at the same time. Check that no speed run is active before starting
@@ -38,3 +38,4 @@
   - Extra test: 80 of 585 tool calls failed (sql 51, kg 29). 4 hit the 30-second limit (`test-multi-hop-09` and `-21`).
   - Format errors: 6 sql multi-hop answers have the right path, but with names beside the IDs. They are the only reason that `test-multi-hop-12` and `-30` are not solved.
   - `test-no-answer-20`: sql, kg and router all answered 2022 in all 3 runs. These are all 9 wrong no-answer answers.
+- 2026-12-30 (from ticket 21): the last two boxes are closed on the owner's word. The owner approved the cost before the run, and `make estimate` had shown that it fitted in the money left. The owner also said that no AI helped with any of the 15 scores of the second judge check.

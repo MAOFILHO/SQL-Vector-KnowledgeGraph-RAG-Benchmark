@@ -22,6 +22,7 @@ from src.score.correct import (
     count_companies,
 )
 from src.score.development import VerdictByAttempt
+from src.score.judge import Verdict
 from src.score.second_check import Agreement, show_agreement
 from src.score.statistics import holm, interval, mcnemar
 
@@ -357,18 +358,13 @@ def _bare_ids(
     """What the meaning scores would be if the right CIK counted as the name of the company."""
     print("\nEXTRA ANALYSIS, DECIDED AFTER THE RESULTS: meaning answers that are only a number\n")
     asked = [q for q in questions if q.type == MEANING]
-    names = {q.question_id for q in asked}
-    bare = [a for a in main if a.question_id in names and _is_bare_id(a)]
+    bare = bare_id_answers(asked, main)
     _row("answers", ARMS)
     for question_id in sorted({a.question_id for a in bare}):
         counts = Counter(a.arm for a in bare if a.question_id == question_id)
         _row(f"  {question_id}", [str(counts[arm]) for arm in ARMS])
     _row("  all", [str(sum(a.arm == arm for a in bare)) for arm in ARMS])
-    accepted = dict(judged.verdicts)
-    for a in bare:
-        if a.answer.answer[0].strip().lstrip("0") == COMPANY_ASKED.get(a.question_id):
-            key = (a.question_id, a.arm, a.run)
-            accepted[key] = replace(accepted[key], correct=True)
+    accepted = verdicts_if_ids_counted(bare, judged.verdicts)
     _row("questions solved", ARMS)
     mark = _mark(MEANING, judged.check.reliable)
     for label, verdicts in (("  main score", judged.verdicts), ("  if the ID counted", accepted)):
@@ -376,6 +372,22 @@ def _bare_ids(
         solved = [len(marked.solved(arm, MEANING)) for arm in ARMS]
         _row(label, [_score(count, len(asked)) for count in solved], mark)
     print("The main score stays as it is. This is a description only: no test, and no winner.")
+
+
+def bare_id_answers(meaning: Sequence[Question], main: Sequence[Attempt]) -> list[Attempt]:
+    names = {question.question_id for question in meaning}
+    return [a for a in main if a.question_id in names and _is_bare_id(a)]
+
+
+def verdicts_if_ids_counted(
+    bare: Sequence[Attempt], verdicts: VerdictByAttempt
+) -> dict[tuple[str, str, int], Verdict]:
+    accepted = dict(verdicts)
+    for a in bare:
+        if a.answer.answer[0].strip().lstrip("0") == COMPANY_ASKED.get(a.question_id):
+            key = (a.question_id, a.arm, a.run)
+            accepted[key] = replace(accepted[key], correct=True)
+    return accepted
 
 
 def _is_bare_id(attempt: Attempt) -> bool:
