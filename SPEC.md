@@ -237,6 +237,7 @@ The SEC network is sparse, so it cannot show where dense links hurt SQL. Use gen
 - Sweep links per node (5, 10, 25, 50, 100) against hops (1–6), with 20,000 nodes. Add one run with 200,000 nodes at 10 links per node, to match the earlier sparse test.
 - Use separate databases for the generated data. The benchmark databases stay loaded and read-only.
 - Write each query in two styles, simple and optimised. Earlier results changed by about 90× from style alone.
+  - Added on 2026-12-31, after the results were published: a third Postgres style, "traversal", because a reader's question showed that the recursive query repeated work. See ticket 23 (`.scratch/sql-vector-kg-benchmark/issues/23-add-a-postgres-traversal-to-the-speed-track.md`) and `results/speed-summary.md`.
 - Limit each query to 60 seconds. Report a timeout as a timeout, never as a time. After one, skip deeper hops for that query style on that engine and link density, and mark them as skipped.
 - Stop all other Docker containers first, including the owner's other project. Ask before stopping them, and restart them afterwards.
 - Report median and slowest time, warm cache, one user, and the machine used.
