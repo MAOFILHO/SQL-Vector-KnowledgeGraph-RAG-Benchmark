@@ -1,4 +1,6 @@
-# SQL vs Vector Search vs Knowledge Graph: Which One Answers Which Question?
+# SQL, Vector and Knowledge Graph RAG Benchmark
+
+**Which one answers which question?**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](pyproject.toml) [![PostgreSQL 17 + pgvector](https://img.shields.io/badge/PostgreSQL-17%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white)](docker-compose.yml) [![Neo4j 2026.11.0](https://img.shields.io/badge/Neo4j-2026.11.0-4581C3?logo=neo4j&logoColor=white)](docker-compose.yml) [![DuckDB 2.0.1](https://img.shields.io/badge/DuckDB-2.0.1-FFF000?logo=duckdb&logoColor=black)](pyproject.toml) [![Claude Haiku 5.5](https://img.shields.io/badge/LLM-Claude%20Haiku%205.5-D97757?logo=anthropic&logoColor=white)](config.yaml)
 
@@ -160,8 +162,8 @@ sentence-transformers==6.3.0
 ## Reproduce the Tables
 
 ```bash
-git clone https://github.com/MAOFILHO/sql-vector-kg-benchmark.git
-cd sql-vector-kg-benchmark
+git clone https://github.com/MAOFILHO/SQL-Vector-KnowledgeGraph-RAG-Benchmark.git
+cd SQL-Vector-KnowledgeGraph-RAG-Benchmark
 make score
 ```
 
@@ -253,7 +255,7 @@ Settings are in [config.yaml](config.yaml). Changing it breaks the freeze, so pa
 ## Project Structure
 
 ```
-sql-vector-kg-benchmark/
+SQL-Vector-KnowledgeGraph-RAG-Benchmark/
 ├── REPORT.md                 # the full report, written by `make report`
 ├── SPEC.md                   # question, rules, measures and statistics
 ├── questions/                # 140 test and 28 development questions, with right answers
