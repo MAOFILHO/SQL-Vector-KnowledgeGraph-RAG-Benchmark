@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from src.speed.engines import STYLES, OutOfSpace, QueryTimeout, Style
+from src.speed.engines import OutOfSpace, QueryTimeout, Style
 
 # Stop repeating a query once its timed runs add up to this. `timed_queries` shows how many ran.
 ENOUGH_SECONDS = 90
@@ -19,6 +19,9 @@ Status = Literal["finished", "timeout", "out of space", "skipped"]
 class Answering(Protocol):
     @property
     def name(self) -> str: ...
+
+    @property
+    def styles(self) -> tuple[Style, ...]: ...
 
     def reached(self, style: Style, start: int, hops: int) -> int: ...
 
@@ -57,7 +60,7 @@ def compare(
     for hops in depths:
         answers: dict[int, dict[str, int]] = {start: {} for start in starts}
         for engine in engines:
-            for style in STYLES:
+            for style in engine.styles:
                 if (engine.name, style) in stopped:
                     yield Cell(engine.name, style, hops, "skipped")
                     continue

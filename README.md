@@ -21,8 +21,10 @@ compared.** For a decision, that means:
   lookup, totals or multi-hop questions like these. It does not prove that a graph would never help.
 - **Vector search alone looks like a poor fit for totals, multi-hop and text + links.** This is a
   description only: none of the planned comparisons tested it.
-- **Speed can be a reason to choose a graph.** For long chains in dense networks, Neo4j was about 14
-  times faster than Postgres. For one or two steps, both took a few milliseconds or less.
+- **Speed can be a reason to choose a graph.** For long chains in dense networks, Neo4j was up to 4.4
+  times faster than the fastest Postgres query we tested, and 13.8 times faster than our recursive one
+  ([corrected on 31 Dec 2026](#correction-31-dec-2026)). For one or two steps, both took a few
+  milliseconds or less.
 
 ## Setups Compared
 
@@ -64,6 +66,59 @@ tell them apart. The four "solved" columns are descriptions, not tested results.
 
 These are descriptions only. [REPORT.md](REPORT.md) has the intervals, the statistics, the speed
 charts and the wrong answers.
+
+### Speed
+
+This is a separate test on generated networks of 20,000 nodes, without AI. The question: how many nodes
+can be reached within some number of hops? Times are medians. The fastest in each row is **bold** (two,
+if they are the same after rounding).
+
+Postgres has two columns. *Recursive* is one SQL statement, which follows a node again each time a later
+hop reaches it. *Traversal* is a function that keeps a table of visited nodes and follows only new ones.
+DuckDB is a second SQL engine.
+
+**100 links per node**
+
+| Hops | Postgres recursive | Postgres traversal | DuckDB | Neo4j |
+| --- | --- | --- | --- | --- |
+| 1 | **0.4 ms** | 0.5 ms | 23.3 ms | 1.5 ms |
+| 2 | 3.5 ms | 4.0 ms | 26.9 ms | **2.5 ms** |
+| 3 | 104 ms | 105 ms | 45.2 ms | **27.1 ms** |
+| 4 | 380 ms | 270 ms | 89.0 ms | **68.0 ms** |
+| 5 | 662 ms | 262 ms | 108 ms | **66.9 ms** |
+| 6 | 946 ms | 302 ms | 171 ms | **68.7 ms** |
+
+**10 links per node**
+
+| Hops | Postgres recursive | Postgres traversal | DuckDB | Neo4j |
+| --- | --- | --- | --- | --- |
+| 1 | **0.4 ms** | 0.5 ms | 2.8 ms | 1.8 ms |
+| 2 | **0.5 ms** | **0.5 ms** | 2.9 ms | 1.7 ms |
+| 3 | **0.8 ms** | 0.9 ms | 2.9 ms | 2.4 ms |
+| 4 | **3.0 ms** | 3.3 ms | 3.4 ms | 3.1 ms |
+| 5 | 15.7 ms | 16.8 ms | **4.7 ms** | 6.9 ms |
+| 6 | 52.7 ms | 43.3 ms | **9.9 ms** | 13.6 ms |
+
+**Where Neo4j gets ahead of Postgres**, there and at every deeper hop count. "Fastest" is the faster of
+the two Postgres styles at each hop count:
+
+| Generated network | Neo4j is ahead of the fastest Postgres style from | Postgres style used there | Postgres vs Neo4j there | Neo4j is ahead of the recursive query from | Recursive vs Neo4j there |
+| --- | --- | --- | --- | --- | --- |
+| 20,000 nodes, 5 links each | 6 hops | recursive | 5.0 ms vs 3.8 ms | 6 hops | 5.0 ms vs 3.8 ms |
+| 20,000 nodes, 10 links each | 5 hops | recursive | 15.7 ms vs 6.9 ms | 5 hops | 15.7 ms vs 6.9 ms |
+| 20,000 nodes, 25 links each | 3 hops | recursive | 4.8 ms vs 3.2 ms | 3 hops | 4.8 ms vs 3.2 ms |
+| 20,000 nodes, 50 links each | 3 hops | recursive | 21.8 ms vs 8.4 ms | 3 hops | 21.8 ms vs 8.4 ms |
+| 20,000 nodes, 100 links each | 2 hops | recursive | 3.5 ms vs 2.5 ms | 2 hops | 3.5 ms vs 2.5 ms |
+| 200,000 nodes, 10 links each | 4 hops | recursive | 4.1 ms vs 3.6 ms | 4 hops | 4.1 ms vs 3.6 ms |
+
+Where two times are within about 1 ms, the gap is too small to matter.
+
+#### Correction, 31 Dec 2026
+
+This page said that Neo4j was about 14 times faster than Postgres. That was measured against the
+recursive query, which does needless work: it follows nodes again that it has already reached. A third
+run added the traversal, and the largest gap is now 4.4 times. The earlier runs are kept, and no accuracy
+score changed. Thanks to Mohammad Sayem Uddin, who pointed this out in a comment on LinkedIn.
 
 ## Limits
 
@@ -303,6 +358,8 @@ The tests use pretend AI replies, so they cost nothing.
   for question levels and measures.
 - **[vector-vs-graph-rag](https://github.com/CodeAlekh/vector-vs-graph-rag)**: its notes on what did
   not work are the reason that SQL and Graph get the same ready-made tools here. It has no licence file.
+- **Mohammad Sayem Uddin**: the LinkedIn comment that led to the third speed run and its
+  [correction](#correction-31-dec-2026).
 - **Embedding model:** [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
   by Sentence Transformers.
 

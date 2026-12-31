@@ -10,6 +10,7 @@ from src.config import load_config
 from src.speed.engines import (
     STYLES,
     Engine,
+    Postgres,
     OutOfSpace,
     QueryTimeout,
     Style,
@@ -17,7 +18,8 @@ from src.speed.engines import (
     open_neo4j,
     open_postgres,
 )
-from src.speed.network import Network
+from src.speed.network import Network, generate
+from src.speed.reached import count_reached
 
 CONFIG = load_config()
 LIMIT = 2.0
@@ -55,12 +57,41 @@ def engine(request: pytest.FixtureRequest) -> Iterator[Engine]:
         yield ready
 
 
-@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("style", (*STYLES, "traversal"))
 def test_counts_the_nodes_within_each_depth(engine: Engine, style: Style) -> None:
+    if style not in engine.styles:
+        pytest.skip(f"{engine.name} has no {style} style")
     engine.load(DRAWN)
     assert [engine.reached(style, 0, hops) for hops in range(1, 7)] == WITHIN_HOPS_OF_0
     assert engine.reached(style, 8, 1) == 1
     assert engine.reached(style, 7, 6) == 0
+
+
+def test_every_optimised_style_counts_the_same_on_a_generated_network(engine: Engine) -> None:
+    """The right counts come from plain Python, so no engine is the judge of the others."""
+    network = generate(500, 10, seed=7)
+    engine.load(network)
+    for start in network.starts(5):
+        expected = count_reached(network, start, 6)
+        for style in engine.styles:
+            if style != "simple":  # follows every route, which is slow here
+                found = [engine.reached(style, start, hops) for hops in range(1, 7)]
+                assert found == expected, style
+
+
+def test_the_traversal_follows_each_node_once_and_the_recursive_query_does_not(
+    engine: Engine,
+) -> None:
+    if not isinstance(engine, Postgres):
+        pytest.skip("only Postgres has both")
+    # A circle of three nodes: after 3 hops there is nothing new.
+    engine.load(Network(nodes=3, links=[(0, 1), (1, 2), (2, 0)], seed=0))
+    traversal, recursive = (engine.plan(style, 0, 6) for style in ("traversal", "optimised"))
+    # Hops 1 and 2 add a node, hop 3 adds none and ends the search. One more plan is for the start
+    # and one for the call. The recursive query goes round the circle until the last hop.
+    assert traversal.count("Query Text: INSERT INTO visited") == 4
+    assert "Recursive Union" in recursive and "rows=7" in recursive
+    assert engine.reached("traversal", 0, 6) == engine.reached("optimised", 0, 6) == 2
 
 
 def test_loading_again_replaces_the_network(engine: Engine) -> None:

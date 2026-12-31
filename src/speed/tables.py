@@ -1,17 +1,26 @@
-"""Print the tables of results/speed-summary.md from both saved runs: `python -m src.speed.tables`."""
+"""Print the tables of results/speed-summary.md from the saved runs: `python -m src.speed.tables`."""
 
 from collections.abc import Sequence
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from src.config import ROOT
-from src.speed.__main__ import SWEEP
+from src.speed.__main__ import RUN_3, SWEEP
 from src.speed.chart import load_results
 from src.speed.engines import Style
 
 RUN_2 = ROOT / "results/speed"
 RUN_1 = RUN_2 / "run-1-default-postgres-memory"
 HOPS = range(1, 7)
+# The simple style is left out: it is there to show what a careless query costs.
+POSTGRES_STYLES: dict[Style, str] = {"optimised": "recursive", "traversal": "traversal"}
+COLUMNS: dict[tuple[str, Style], str] = {
+    ("postgres", "optimised"): "Postgres recursive",
+    ("postgres", "traversal"): "Postgres traversal",
+    ("duckdb", "optimised"): "DuckDB",
+    ("neo4j", "optimised"): "Neo4j",
+}
 HOP_HEADER = "".join(f" {hops} hop{'s' * (hops > 1)} |" for hops in HOPS)
 
 
@@ -37,12 +46,110 @@ def medians(result: dict[str, Any], engine: str, style: Style = "optimised") -> 
     ]
 
 
+def fastest_postgres(result: dict[str, Any]) -> list[tuple[float, str]]:
+    """For each hop count, the lowest median of the two Postgres styles, and which style it was."""
+    by_style = [
+        [(time, name) for time in medians(result, "postgres", style)]
+        for style, name in POSTGRES_STYLES.items()
+    ]
+    return [min(pair) for pair in zip(*by_style, strict=True)]
+
+
+def in_ms(value: float) -> str:
+    return f"{value:,.1f} ms" if value < 100 else f"{value:,.0f} ms"
+
+
+def markdown(header: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
+    lines = [header, ["---"] * len(header), *rows]
+    return "\n".join(f"| {' | '.join(line)} |" for line in lines)
+
+
+def hops_table(result: dict[str, Any], slowest: bool = False) -> str:
+    """Every hop count, with the lowest median of each row in bold."""
+    cells = {(c["engine"], c["style"], c["hops"]): c for c in result["cells"]}
+    rows = []
+    for hops in HOPS:
+        row = [cells[engine, style, hops] for engine, style in COLUMNS]
+        best = in_ms(min(c["median_ms"] for c in row))
+        shown = [in_ms(c["median_ms"]) for c in row]
+        rows.append([str(hops), *(
+            (f"**{text}**" if text == best else text)
+            + (f" ({in_ms(c['slowest_ms'])})" if slowest else "")
+            for text, c in zip(shown, row, strict=True)
+        )])  # fmt: skip
+    return markdown(["Hops", *COLUMNS.values()], rows)
+
+
+def crossover_table(run: Sequence[dict[str, Any]]) -> str:
+    """Where Neo4j gets ahead of the fastest Postgres style, and of the recursive one."""
+    rows = []
+    for result in run:
+        neo4j, fastest = medians(result, "neo4j"), fastest_postgres(result)
+        recursive = medians(result, "postgres")
+        row = [network_name(result)]
+        first = crossover([time for time, _ in fastest], neo4j)
+        time, style = fastest[(first or len(HOPS)) - 1]
+        row += [_from(first), style, _pair(time, neo4j, first)]
+        first = crossover(recursive, neo4j)
+        row += [_from(first), _pair(recursive[(first or len(HOPS)) - 1], neo4j, first)]
+        rows.append(row)
+    return markdown(
+        [
+            "Generated network",
+            "Neo4j is ahead of the fastest Postgres style from",
+            "Postgres style used there",
+            "Postgres vs Neo4j there",
+            "Neo4j is ahead of the recursive query from",
+            "Recursive vs Neo4j there",
+        ],
+        rows,
+    )
+
+
+def _from(first: int | None) -> str:
+    return "never" if first is None else "1 hop" if first == 1 else f"{first} hops"
+
+
+def _pair(postgres: float, neo4j: Sequence[float], first: int | None) -> str:
+    at = "" if first else f" at {len(HOPS)} hops"
+    return f"{in_ms(postgres)} vs {in_ms(neo4j[(first or len(HOPS)) - 1])}{at}"
+
+
 def network_name(result: dict[str, Any]) -> str:
     network = result["network"]
     return f"{network['nodes']:,} nodes, {network['links_per_node']} links each"
 
 
 def main() -> None:
+    third = load_run(RUN_3)
+    for result in third:
+        print(f"\nRun 3, {network_name(result)}, median time\n\n{hops_table(result)}")
+    print(f"\nRun 3, crossover\n\n{crossover_table(third)}\n\nRun 3, largest leads")
+    for name in ("fastest", "recursive", "traversal"):
+        leads = []
+        for result in third:
+            by_style = {
+                "fastest": fastest_postgres(result),
+                "recursive": [(t, "recursive") for t in medians(result, "postgres")],
+                "traversal": [(t, "traversal") for t in medians(result, "postgres", "traversal")],
+            }
+            for hops, (p, style), n in zip(HOPS, by_style[name], medians(result, "neo4j"), strict=True):
+                leads.append(
+                    (p / n, f"{network_name(result)}, {_from(hops)}, {style} ({in_ms(p)} vs {in_ms(n)})")
+                )
+        (low, where_low), (high, where_high) = min(leads), max(leads)
+        print(f"- Against {name}: Neo4j {high:.1f}x at {where_high}; ", end="")
+        print(f"Postgres {1 / low:.1f}x at {where_low}")
+
+    print("\nRecursive Postgres, DuckDB and Neo4j: run 2 → run 3, median change")
+    for engine in ("postgres", "duckdb", "neo4j"):
+        ratios = [
+            b / a
+            for two, three in zip(load_run(RUN_2), third, strict=True)
+            for a, b in zip(medians(two, engine), medians(three, engine), strict=True)
+        ]
+        print(f"- {engine}: {median(ratios) - 1:+.0%}, from {min(ratios) - 1:+.0%} to {max(ratios) - 1:+.0%}")
+
     runs = (load_run(RUN_1), load_run(RUN_2))
 
     print("\n| Network | Run 1 | Run 2 | Run 2: Postgres / Neo4j before | from there |")

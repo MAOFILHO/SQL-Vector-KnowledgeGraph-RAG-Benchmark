@@ -45,7 +45,7 @@ def test_one_command_times_every_engine_and_cleans_up(
     assert result["machine"]["processor"]
     assert set(result["engines"]) == {"postgres", "duckdb", "neo4j"}
     assert result["engine_settings"]["postgres"]["work_mem"] == "256MB"
-    assert len(result["cells"]) == 3 * 2 * 3
+    assert len(result["cells"]) == (3 + 2 + 2) * 3  # Postgres has a third style
     for cell in result["cells"]:
         assert cell["status"] == "finished"
         assert 0 < cell["median_ms"] <= cell["slowest_ms"]
@@ -65,13 +65,17 @@ def test_the_sweep_saves_every_network_and_draws_one_chart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(command, "SWEEP", [(300, 5), (400, 10)])
+    monkeypatch.setattr(command, "PLANS_FOR", (400, 10))
     monkeypatch.setattr(command, "other_containers", lambda project: [])
     main(["--sweep", "--hops", "2", "--output", str(tmp_path)])
     assert {path.name for path in tmp_path.iterdir()} == {
         "300-nodes-5-links-2-hops-seed-7.json",
         "400-nodes-10-links-2-hops-seed-7.json",
+        "query-plans.md",
         "sweep.svg",
     }
+    plans = (tmp_path / "query-plans.md").read_text()
+    assert "Recursive Union" in plans and "INSERT INTO visited" in plans
 
 
 def test_the_sweep_does_not_start_or_stop_anything_while_other_containers_run(

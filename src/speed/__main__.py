@@ -22,7 +22,7 @@ from src.lock import AlreadyRunning, run_alone
 from src.speed.chart import draw, load_results
 from src.speed.compare import AnswersDiffer, Cell, compare
 from src.speed.engines import (
-    STYLES,
+    Postgres,
     open_duckdb,
     open_neo4j,
     open_postgres,
@@ -38,6 +38,9 @@ class OthersRunning(Exception):
 
 
 # Nodes and links per node (SPEC section 7). The last one matches the earlier sparse test.
+# Runs 1 and 2 are kept as they were. Run 3 added the traversal style of Postgres.
+RUN_3 = ROOT / "results/speed/run-3-postgres-traversal"
+PLANS_FOR = (20_000, 100)  # the densest network, where the way the SQL is written matters most
 SWEEP = [(20_000, 5), (20_000, 10), (20_000, 25), (20_000, 50), (20_000, 100), (200_000, 10)]
 
 
@@ -64,8 +67,10 @@ def _options(arguments: Sequence[str] | None) -> argparse.Namespace:
         action="store_true",
         help="with --sweep: stop other projects' containers, and start them again at the end",
     )
-    parser.add_argument("--output", type=Path, default=ROOT / "results/speed")
+    parser.add_argument("--output", type=Path, help="folder for the results")
     options = parser.parse_args(arguments)
+    if options.output is None:
+        options.output = RUN_3 if options.sweep else ROOT / "results/speed"
     if options.stop_others and not options.sweep:
         parser.error("--stop-others works only with --sweep")
     return options
@@ -108,6 +113,8 @@ def _run(options: argparse.Namespace, nodes: int, links: int) -> Path:
         for cell in compare(engines, network.starts(STARTS), depths, LIMIT_SECONDS):
             print(f"  {_hops(cell.hops)}, {cell.engine} {cell.style}: {_describe(cell)}", flush=True)
             cells.append(cell)
+        if options.sweep and (nodes, links) == PLANS_FOR:  # after the timing, so it changes no time
+            _save_plans(postgres, network.starts(1)[0], options.hops, options.output)
         versions = {engine.name: engine.version for engine in engines}
         settings = {engine.name: engine.settings for engine in engines}
 
@@ -145,6 +152,22 @@ def _run(options: argparse.Namespace, nodes: int, links: int) -> Path:
     return path
 
 
+def _save_plans(postgres: Postgres, start: int, hops: int, folder: Path) -> None:
+    lines = [
+        f"# Postgres query plans: {PLANS_FOR[0]:,} nodes, {PLANS_FOR[1]} links each, {_hops(hops)}",
+        "",
+        f"From node {start}, one of the starts of the speed sweep. Postgres wrote these plans while it "
+        "ran each query, after the timing had ended. Measuring every step slows a query down, so do "
+        "not compare these times with the ones in the results.",
+    ]
+    names = {"optimised": "Recursive query (the optimised style)", "traversal": "Traversal"}
+    for style in postgres.styles:
+        if style in names:
+            lines += ["", f"## {names[style]}", "", "```", postgres.plan(style, start, hops), "```"]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "query-plans.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def _hops(hops: int) -> str:
     return "1 hop" if hops == 1 else f"{hops} hops"
 
@@ -159,7 +182,7 @@ def _print_table(cells: Sequence[Cell], depths: range) -> None:
     print("\nMedian / slowest time in milliseconds, warm cache, one user")
     print(f"{'':<20}" + "".join(f"{_hops(hops):>20}" for hops in depths))
     for engine in dict.fromkeys(cell.engine for cell in cells):
-        for style in STYLES:
+        for style in dict.fromkeys(cell.style for cell in cells if cell.engine == engine):
             row = [c for c in cells if (c.engine, c.style) == (engine, style)]
             print(f"{engine + ' ' + style:<20}" + "".join(f"{_describe(c):>20}" for c in row))
 

@@ -33,9 +33,9 @@ def test_no_result_is_typed_by_hand() -> None:
     text = PLACE.sub("", TEMPLATE.read_text(encoding="utf-8"))
     text = re.sub(r"\]\([^)]*\)|<!--.*?-->|\bNeo4j\b", "", text)
     allowed = (
-        r"form 10-K|95%|100–100%|early 2022|January 2022|run [12]|Run [12]|20 or 40"
+        r"form 10-K|95%|100–100%|early 2022|January 2022|[Rr]uns? [123]( and [23])?|2026-12-31|about 14 times|20 or 40"
         r"|10 links per node|100 links per node|25 links|\b[3-6] hops|5 and 6 hops|times at 5"
-        r"|1,000 answers|15% or less|only 20\b|1 hop in every|gap at 6|about 1 ms|^\*\*[12]\."
+        r"|1,000 answers|15% or less|only 20\b|1 hop in every|gap at [46]|about 1 ms|^\*\*[12]\."
     )
     left = re.sub(allowed, "", text, flags=re.MULTILINE)
     assert not re.findall(r".{0,30}\d.{0,30}", left)
@@ -54,7 +54,7 @@ def test_every_meaning_score_is_marked_and_nothing_is_called_equal() -> None:
 
 def test_every_picture_and_link_exists() -> None:
     found = re.findall(r"\]\(([^)#]+)\)", REPORT.read_text(encoding="utf-8"))
-    assert {"results/report/solved.svg", "results/speed/sweep.svg"} <= set(found)
+    assert {"results/report/solved.svg", "results/speed/run-3-postgres-traversal/sweep.svg"} <= set(found)
     assert all((ROOT / path).exists() for path in found)
     assert {path.name for path in CHARTS.iterdir()} == {
         "solved.svg",

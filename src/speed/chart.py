@@ -12,11 +12,11 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
 from src.speed.compare import Status
-from src.speed.engines import STYLES, Style
+from src.speed.engines import Style
 
 COLUMNS = 3
 COLOURS = ("#336791", "#e08a00", "#2a9d4a")  # one per engine, in the order of the results
-LINES: dict[Style, Literal["-", "--"]] = {"simple": "--", "optimised": "-"}
+LINES: dict[Style, Literal["-", "--", "-."]] = {"simple": "--", "optimised": "-", "traversal": "-."}
 MARKS: dict[Status, str] = {"timeout": "X", "out of space": "s", "skipped": "o"}
 ROW_HEIGHT = 1.7  # each query style has its own row of marks above the limit, on a log scale
 
@@ -43,7 +43,7 @@ def draw(results: Sequence[dict[str, Any]], path: Path) -> Figure:
     handles = [
         Line2D([], [], color=colour, linestyle=LINES[style], marker=".", label=f"{engine} {style}")
         for engine, colour in _colours(first).items()
-        for style in STYLES
+        for style in _styles(first, engine)
     ]
     meanings: dict[Status, str] = {
         "timeout": f"timeout (stopped at {limit} s)",
@@ -69,12 +69,16 @@ def _colours(result: dict[str, Any]) -> dict[str, str]:
     return dict(zip(engines, COLOURS, strict=False))
 
 
+def _styles(result: dict[str, Any], engine: str) -> list[Style]:
+    return list(dict.fromkeys(c["style"] for c in result["cells"] if c["engine"] == engine))
+
+
 def _panel(panel: Axes, result: dict[str, Any]) -> None:
     network = result["network"]
     limit_ms = result["limit_seconds"] * 1000
     row = 0
     for engine, colour in _colours(result).items():
-        for style in STYLES:
+        for style in _styles(result, engine):
             cells = [c for c in result["cells"] if (c["engine"], c["style"]) == (engine, style)]
             done = [c for c in cells if c["status"] == "finished"]
             panel.plot(

@@ -2,13 +2,14 @@
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import matplotlib
 from matplotlib.figure import Figure
 
 from src.speed.chart import COLOURS
-from src.speed.tables import HOPS, medians, network_name
+from src.speed.engines import Style
+from src.speed.tables import COLUMNS, HOPS, medians, network_name
 
 # Postgres and Neo4j have the colours of the full speed chart, and their arms have the same ones.
 ENGINES = {"postgres": "Postgres", "duckdb": "DuckDB", "neo4j": "Neo4j"}
@@ -61,14 +62,16 @@ def solved_chart(
 
 
 def speed_chart(result: dict[str, Any], path: Path) -> None:
-    """Only the optimised query of each engine, for one network."""
+    """Both good styles of Postgres and the optimised query of the others, for one network."""
     figure = Figure(figsize=(7.5, 4.4), layout="constrained")
     panel = figure.add_subplot()
-    for engine, name in ENGINES.items():
+    lines: dict[Style, Literal["-", "--"]] = {"optimised": "--", "traversal": "-"}
+    for (engine, style), name in COLUMNS.items():
         panel.plot(
             HOPS,
-            medians(result, engine),
+            medians(result, engine, style),
             color=ENGINE_COLOURS[engine],
+            linestyle=lines[style] if engine == "postgres" else "-",
             marker="o",
             markersize=4,
             linewidth=2,
@@ -83,7 +86,7 @@ def speed_chart(result: dict[str, Any], path: Path) -> None:
     panel.set_ylabel("median time (each step is 10 times more)")
     panel.grid(axis="y", color="0.9")
     panel.spines[["top", "right"]].set_visible(False)
-    panel.set_title(f"{network_name(result)}, optimised queries: lower is faster")
+    panel.set_title(f"{network_name(result)}: lower is faster")
     panel.legend(frameon=False)
     _save(figure, path)
 

@@ -15,7 +15,8 @@ from src.report.values import NAMES, Loaded, all_values, load, solved_counts
 from src.score.__main__ import load_facts
 from src.score.correct import MEANING, Scorer
 from src.score.results import Marked
-from src.speed.tables import RUN_2, load_run
+from src.speed.__main__ import RUN_3
+from src.speed.tables import load_run
 
 TEMPLATE = Path(__file__).with_name("template.md")
 REPORT = ROOT / "REPORT.md"
@@ -38,7 +39,7 @@ def draw_charts(loaded: Loaded, folder: Path) -> None:
     )
     unreliable = None if loaded.judged.check.reliable else MEANING
     solved_chart(solved_counts(marked), NAMES, unreliable, folder / "solved.svg")
-    for result in load_run(RUN_2):
+    for result in load_run(RUN_3):
         network = result["network"]
         if network["nodes"] == 20_000 and (links := network["links_per_node"]) in (10, 100):
             speed_chart(result, folder / f"speed-{links}-links.svg")

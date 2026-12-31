@@ -1,7 +1,8 @@
 """The three engines of the speed track, each on its own database for generated data.
 
 The question is always the same: how many nodes can be reached from a start within k hops? It is
-written in two styles. The SQL is ported from references/bench_sparse.py. Neo4j replaces Kuzu.
+written in two styles, and in Postgres also in a third one, "traversal". The SQL of the first two is
+ported from references/bench_sparse.py. Neo4j replaces Kuzu.
 """
 
 import tempfile
@@ -24,8 +25,8 @@ from src.load.neo4j import open_driver
 from src.load.postgres import Connection, connect_admin
 from src.speed.network import Network
 
-Style = Literal["simple", "optimised"]
-STYLES: tuple[Style, ...] = ("simple", "optimised")
+Style = Literal["simple", "optimised", "traversal"]
+STYLES: tuple[Style, ...] = ("simple", "optimised")  # every engine has these
 # The start is always a parameter, as in a real application. Written into the query text, it
 # would make Neo4j plan every query again, which adds about 40 ms.
 Parameters = dict[str, int]
@@ -52,6 +53,7 @@ class Engine(Protocol):
     name: str
     version: str
     settings: dict[str, str]  # as the engine reports them
+    styles: tuple[Style, ...]
 
     def load(self, network: Network) -> None:
         """Replace what is there."""
@@ -69,7 +71,8 @@ def _text(error: Exception) -> str:
 
 def _sql(style: Style, hops: int, start: str) -> str:
     """`start` is the parameter, as this engine writes it."""
-    # UNION ALL follows every route. UNION drops repeated nodes at each depth.
+    # UNION ALL follows every route. UNION drops repeated nodes at each depth, but the depth is part
+    # of the row, so a node that was reached before is followed again at every deeper hop.
     union = {"simple": "UNION ALL", "optimised": "UNION"}[style]
     return f"""
         WITH RECURSIVE reached(id, depth) AS (
@@ -82,12 +85,46 @@ def _sql(style: Style, hops: int, start: str) -> str:
         SELECT count(DISTINCT id) FROM reached WHERE id <> {start}"""
 
 
+# A breadth-first search. `visited` holds each node once, with the hop that first reached it, and
+# each hop follows only the links of the nodes that the hop before it added. No index is needed:
+# DISTINCT and NOT EXISTS keep a node from being added twice, and the join reads the whole table.
+TRAVERSAL = """
+    CREATE OR REPLACE FUNCTION reached_by_traversal(start integer, hops integer) RETURNS bigint
+    LANGUAGE plpgsql AS $$
+    DECLARE
+        added bigint;
+        total bigint := 0;
+    BEGIN
+        INSERT INTO visited VALUES (start, 0);
+        FOR hop IN 1..hops LOOP
+            INSERT INTO visited
+            SELECT found.id, hop
+            FROM (
+                SELECT DISTINCT links.target AS id
+                FROM visited JOIN links ON links.source = visited.id
+                WHERE visited.depth = hop - 1
+            ) AS found
+            WHERE NOT EXISTS (SELECT FROM visited WHERE visited.id = found.id);
+            GET DIAGNOSTICS added = ROW_COUNT;
+            EXIT WHEN added = 0;
+            total := total + added;
+        END LOOP;
+        RETURN total;
+    END $$"""
+
+
 class Postgres:
     name = "postgres"
+    styles: tuple[Style, ...] = (*STYLES, "traversal")
 
     def __init__(self, connection: Connection, limit_seconds: float) -> None:
         self._connection = connection
         self._limit_ms = int(limit_seconds * 1000)
+        # Each query is a transaction of its own, so each one starts with an empty table.
+        connection.execute(
+            "CREATE TEMPORARY TABLE visited (id integer, depth integer) ON COMMIT DELETE ROWS"
+        )
+        connection.execute(TRAVERSAL.encode())
         self.version = connection.info.parameter_status("server_version") or "unknown"
         connection.execute(f"SET temp_file_limit = '{TEMPORARY_SPACE_GB}GB'".encode())
         names = (
@@ -126,7 +163,39 @@ class Postgres:
         return int(row[0])
 
     def reached(self, style: Style, start: int, hops: int) -> int:
-        return self.ask(_sql(style, hops, "%(start)s"), {"start": start})
+        if style == "traversal":
+            query = f"SELECT reached_by_traversal(%(start)s::integer, {hops:d})"
+        else:
+            query = _sql(style, hops, "%(start)s")
+        return self.ask(query, {"start": start})
+
+    def plan(self, style: Style, start: int, hops: int) -> str:
+        """The plans that Postgres used, with the real rows and times of each step.
+
+        Written by its auto_explain module, which also shows the queries inside a function.
+        Measuring slows the query down, so do not compare these times with the timed ones.
+        """
+        run = self._connection.execute
+        found: list[str] = []
+
+        def keep(message: psycopg.errors.Diagnostic) -> None:
+            if (message.message_primary or "").startswith("duration:"):
+                found.append(message.message_primary or "")
+
+        run("LOAD 'auto_explain'")
+        run("SET auto_explain.log_analyze = on")
+        run("SET auto_explain.log_buffers = on")
+        run("SET auto_explain.log_nested_statements = on")
+        run("SET client_min_messages = log")
+        run("SET auto_explain.log_min_duration = 0")
+        self._connection.add_notice_handler(keep)
+        try:
+            self.reached(style, start, hops)
+        finally:
+            self._connection.remove_notice_handler(keep)
+            run("SET auto_explain.log_min_duration = -1")
+            run("RESET client_min_messages")
+        return "\n\n".join(found)
 
 
 @contextmanager
@@ -148,6 +217,7 @@ def open_postgres(
 
 class DuckDB:
     name = "duckdb"
+    styles = STYLES
     version = duckdb.__version__
 
     def __init__(self, connection: duckdb.DuckDBPyConnection, limit_seconds: float) -> None:
@@ -201,6 +271,7 @@ def open_duckdb(limit_seconds: float) -> Iterator[DuckDB]:
 
 class Neo4j:
     name = "neo4j"
+    styles = STYLES
 
     def __init__(
         self, config: Neo4jConfig, limit_seconds: float, cut_off_seconds: float

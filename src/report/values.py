@@ -2,12 +2,12 @@
 
 import json
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from statistics import mean, median
-from typing import Any
+from typing import Any, NamedTuple
 
 from src.arms.no_templates import REMOVED
 from src.attempts import Attempt, Attempts, Question
@@ -48,7 +48,20 @@ from src.score.results import (
 from src.score.second_check import LEAST_AGREED, SIZE, SecondCheck, agreement
 from src.score.statistics import interval, mcnemar
 from src.score.tool_use import Reason, ToolUse
-from src.speed.tables import HOPS, RUN_1, RUN_2, crossover, load_run, medians, network_name
+from src.speed.__main__ import RUN_3
+from src.speed.tables import (
+    HOPS,
+    RUN_1,
+    RUN_2,
+    crossover,
+    crossover_table,
+    fastest_postgres,
+    hops_table,
+    in_ms,
+    load_run,
+    medians,
+    network_name,
+)
 
 NAMES = {"sql": "SQL", "vector": "Vector", "kg": "Graph", "router": "Router"}
 EXTRA_NAMES = {
@@ -563,51 +576,48 @@ def _with_neighbours(loaded: Loaded) -> set[int]:
     }
 
 
+class Gap(NamedTuple):
+    ratio: float  # Postgres time / Neo4j time
+    network: str
+    hops: int
+    style: str
+    postgres: float
+    neo4j: float
+
+
 def _speed() -> dict[str, str]:
-    before, now = load_run(RUN_1), load_run(RUN_2)
-    sparse, dense, odd = (_with_links(now, links) for links in (10, 100, 25))
-    odd_before = _with_links(before, 25)
-
-    def times(result: dict[str, Any]) -> str:
-        cells = {(c["engine"], c["hops"]): c for c in result["cells"] if c["style"] == "optimised"}
-        return table(
-            ["Hops", "Postgres", "DuckDB", "Neo4j"],
-            [
-                [str(hops), *(
-                    f"{_ms(cells[e, hops]['median_ms'])} ({_ms(cells[e, hops]['slowest_ms'])})"
-                    for e in ("postgres", "duckdb", "neo4j")
-                )]
-                for hops in HOPS
-            ],
-        )  # fmt: skip
-
-    crossings = []
-    for result in now:
-        postgres, neo4j = medians(result, "postgres"), medians(result, "neo4j")
-        first = crossover(postgres, neo4j)
-        times_there = f"{_ms(postgres[first - 1])} vs {_ms(neo4j[first - 1])}" if first else "–"
-        crossings.append([network_name(result), f"{first} hops" if first else "never", times_there])
+    before, second, now = load_run(RUN_1), load_run(RUN_2), load_run(RUN_3)
+    sparse, dense = (_with_links(now, links) for links in (10, 100))
 
     ratios = [
         new / old
-        for one, two in zip(before, now, strict=True)
+        for one, two in zip(before, second, strict=True)
         for old, new in zip(medians(one, "postgres"), medians(two, "postgres"), strict=True)
     ]
-    def gaps(run: list[dict[str, Any]]) -> list[tuple[float, str, int, float, float]]:
+
+    def gaps(
+        run: list[dict[str, Any]], postgres: Callable[[dict[str, Any]], list[tuple[float, str]]]
+    ) -> list[Gap]:
         return [
-            (p / n, network_name(result), hops, p, n)
+            Gap(p / n, network_name(result), hops, style, p, n)
             for result in run
-            for hops, p, n in zip(
-                HOPS, medians(result, "postgres"), medians(result, "neo4j"), strict=True
+            for hops, (p, style), n in zip(
+                HOPS, postgres(result), medians(result, "neo4j"), strict=True
             )
         ]
 
-    smallest = min(gaps(now))
-    largest = [max(gaps(run)) for run in (before, now)]
-    check("in both runs, Neo4j's largest lead is at 100 links and 6 hops", all(
-        gap[1:3] == (network_name(dense), 6) for gap in largest
+    def recursive(result: dict[str, Any]) -> list[tuple[float, str]]:
+        return [(time, "recursive") for time in medians(result, "postgres")]
+
+    smallest = min(gaps(now, fastest_postgres))
+    largest = max(gaps(now, fastest_postgres))
+    by_run = [max(gaps(run, recursive)) for run in (before, second, now)]
+    check("Neo4j's largest lead is always at 100 links and 6 hops", all(
+        (gap.network, gap.hops) == (network_name(dense), 6) for gap in (largest, *by_run)
     ))
-    check("both leads are about the same", abs(largest[0][0] - largest[1][0]) < 1)
+    check("the largest lead over the fastest style is over the traversal", largest.style == "traversal")
+    check("the leads over the recursive query are about the same in all runs",
+          max(by_run).ratio - min(by_run).ratio < 1.5)
     failed = [
         f"{'Postgres' if c['engine'] == 'postgres' else 'DuckDB'} with "
         f"{r['network']['links_per_node']} links at {c['hops']} hops"
@@ -621,52 +631,65 @@ def _speed() -> dict[str, str]:
     check("no query timed out", all(c["status"] != "timeout" for c in stopped))
     check("run 2 did not make Postgres faster", median(ratios) >= 1)
     first_hop = all(
-        medians(r, "postgres")[0] < min(medians(r, "duckdb")[0], medians(r, "neo4j")[0]) for r in now
+        fastest_postgres(r)[0][0] < min(medians(r, "duckdb")[0], medians(r, "neo4j")[0]) for r in now
     )
     check("Postgres was fastest at 1 hop in every network", first_hop)
-    check("at 10 links, Postgres beats Neo4j through 3 hops", crossover(
-        medians(sparse, "postgres"), medians(sparse, "neo4j")
-    ) == 4)
+    check("at 10 links, Postgres beats Neo4j through 4 hops", crossover(
+        [time for time, _ in fastest_postgres(sparse)], medians(sparse, "neo4j")
+    ) == 5)
+    check("the traversal changed no crossover point", all(
+        crossover([time for time, _ in fastest_postgres(r)], medians(r, "neo4j"))
+        == crossover(medians(r, "postgres"), medians(r, "neo4j"))
+        for r in now
+    ))
     small = zip(medians(sparse, "duckdb")[4:], medians(sparse, "neo4j")[4:], strict=True)
     check("DuckDB beats Neo4j at 5 and 6 hops at 10 links", all(d < n for d, n in small))
+    dense_neo = medians(dense, "neo4j")
+    check("Neo4j is the fastest from 2 hops at 100 links", all(
+        neo < min(duck, postgres)
+        for neo, duck, (postgres, _) in list(
+            zip(dense_neo, medians(dense, "duckdb"), fastest_postgres(dense), strict=True)
+        )[1:]
+    ))
     [big] = [r for r in now if r["network"]["nodes"] == 200_000]
     duck_big, neo_big = medians(big, "duckdb"), medians(big, "neo4j")
     check("Neo4j beats DuckDB at 5 hops in the large network", neo_big[4] < duck_big[4])
+    odd = [medians(_with_links(run, 25), "postgres")[2] for run in (before, second, now)]
+    check("the slow result of run 2 did not come back", odd[2] < 1.1 * odd[0])
 
-    def ahead(result: dict[str, Any], other: str, hops: int) -> str:
-        return f"{medians(result, other)[hops - 1] / medians(result, 'neo4j')[hops - 1]:.1f}"
+    def ahead(times: Sequence[float], hops: int) -> str:
+        return f"{times[hops - 1] / dense_neo[hops - 1]:.1f}"
 
+    dense_fastest = [time for time, _ in fastest_postgres(dense)]
+    dense_recursive = medians(dense, "postgres")
     settings = {engine: now[0]["engine_settings"][engine] for engine in ("postgres", "duckdb", "neo4j")}
     machine = now[0]["machine"]
     return {
         **EARLIER,
-        "speed_sparse_table": times(sparse),
-        "speed_dense_table": times(dense),
-        "crossings_table": table(
-            ["Generated network", "Neo4j is faster from", "Postgres vs Neo4j there"], crossings
-        ),
-        "gap_about": f"{min(gap[0] for gap in largest):.0f}",
-        **{f"gap_run_{run}": f"{gap[0]:.1f}" for run, gap in enumerate(largest, start=1)},
-        **{
-            f"gap_run_{run}_times": f"{_ms(gap[3])} vs {_ms(gap[4])}"
-            for run, gap in enumerate(largest, start=1)
-        },
-        "postgres_gap": f"{1 / smallest[0]:.1f}",
-        "postgres_gap_where": f"{smallest[2]} hop ({_ms(smallest[3])} vs {_ms(smallest[4])})",
-        "dense_postgres_3": ahead(dense, "postgres", 3),
-        "dense_postgres_5": ahead(dense, "postgres", 5),
-        "dense_duckdb_6": ahead(dense, "duckdb", 6),
-        "big_5": f"{_ms(neo_big[4])} vs {_ms(duck_big[4])}",
-        "big_6": f"{_ms(neo_big[5])} vs {_ms(duck_big[5])}",
+        "speed_sparse_table": hops_table(sparse, slowest=True),
+        "speed_dense_table": hops_table(dense, slowest=True),
+        "crossings_table": crossover_table(now),
+        "gap": f"{largest.ratio:.1f}",
+        "gap_times": f"{in_ms(largest.postgres)} vs {in_ms(largest.neo4j)}",
+        **{f"gap_run_{run}": f"{gap.ratio:.1f}" for run, gap in enumerate(by_run, start=1)},
+        "gap_run_3_times": f"{in_ms(by_run[2].postgres)} vs {in_ms(by_run[2].neo4j)}",
+        "postgres_gap": f"{1 / smallest.ratio:.1f}",
+        "postgres_gap_where": f"{smallest.hops} hop ({in_ms(smallest.postgres)} vs {in_ms(smallest.neo4j)})",
+        "dense_postgres_3": ahead(dense_fastest, 3),
+        "dense_postgres_5": ahead(dense_fastest, 5),
+        "dense_recursive_3": ahead(dense_recursive, 3),
+        "dense_recursive_5": ahead(dense_recursive, 5),
+        "dense_duckdb_6": ahead(medians(dense, "duckdb"), 6),
+        "big_5": f"{in_ms(neo_big[4])} vs {in_ms(duck_big[4])}",
+        "big_6": f"{in_ms(neo_big[5])} vs {in_ms(duck_big[5])}",
         "disk_limit": now[0]["engine_settings"]["postgres"]["temp_file_limit"].replace("GB", " GB"),
-        "sparse_4": f"{_ms(medians(sparse, 'postgres')[3])} vs {_ms(medians(sparse, 'neo4j')[3])}",
+        "sparse_4": f"{in_ms(fastest_postgres(sparse)[3][0])} vs {in_ms(medians(sparse, 'neo4j')[3])}",
         "run_change": f"{median(ratios) - 1:+.0%}",
         "run_within": f"{sum(abs(r - 1) <= 0.15 for r in ratios)} of {len(ratios)}",
-        "odd_before": _ms(medians(odd_before, "postgres")[2]),
-        "odd_now": _ms(medians(odd, "postgres")[2]),
+        **{f"odd_run_{run}": in_ms(time) for run, time in enumerate(odd, start=1)},
         "did_not_finish": "; ".join(failed),
         "settings_table": table(
-            ["Engine", "Version", "Memory and other limits (run 2)"],
+            ["Engine", "Version", "Memory and other limits (runs 2 and 3)"],
             [
                 [name, now[0]["engines"][engine].split(" ")[0],
                  ", ".join(f"`{key}` {value}" for key, value in settings[engine].items())]
@@ -684,7 +707,3 @@ def _with_links(results: Sequence[Mapping[str, Any]], links: int) -> dict[str, A
         if r["network"]["links_per_node"] == links and r["network"]["nodes"] == 20_000
     ]  # fmt: skip
     return found
-
-
-def _ms(value: float) -> str:
-    return f"{value:,.1f} ms" if value < 100 else f"{value:,.0f} ms"

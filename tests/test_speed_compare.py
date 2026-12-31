@@ -5,7 +5,7 @@ from collections.abc import Callable
 import pytest
 
 from src.speed.compare import AnswersDiffer, Cell, compare
-from src.speed.engines import OutOfSpace, QueryTimeout, Style
+from src.speed.engines import STYLES, OutOfSpace, QueryTimeout, Style
 
 LIMIT = 60.0
 STARTS = [1, 2, 3]
@@ -13,6 +13,8 @@ STARTS = [1, 2, 3]
 
 class FakeEngine:
     """Each query takes `seconds(style, start, hops)` on the shared clock."""
+
+    styles: tuple[Style, ...] = STYLES
 
     def __init__(self, name: str, clock: "FakeClock") -> None:
         self.name = name
@@ -61,6 +63,18 @@ def test_every_engine_style_and_depth_is_reported(sql: FakeEngine, graph: FakeEn
     cells = run(sql, graph)
     assert len(cells) == 2 * 2 * 6
     assert {cell.status for cell in cells.values()} == {"finished"}
+
+
+def test_a_style_that_only_one_engine_has_is_timed_and_checked_too(
+    sql: FakeEngine, graph: FakeEngine
+) -> None:
+    sql.styles = (*STYLES, "traversal")
+    cells = run(sql, graph, hops=1)
+    assert ("sql", "traversal", 1) in cells and ("graph", "traversal", 1) not in cells
+    answers = iter([11, 21, 31] * 4 + [99] * 6)  # the third style gives other counts
+    sql.answer = lambda start, hops: next(answers)
+    with pytest.raises(AnswersDiffer, match=r"(?s)sql \(traversal\): 99.*graph"):
+        run(sql, graph, hops=1)
 
 
 def test_median_and_slowest_leave_out_the_warm_up(sql: FakeEngine) -> None:

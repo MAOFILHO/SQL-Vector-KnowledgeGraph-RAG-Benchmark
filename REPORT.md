@@ -31,7 +31,7 @@ We fixed one comparison per question type before the test. Only these six can na
 - **If you already use Postgres, this test gives no accuracy reason to add a graph database for lookup, totals or multi-hop questions like these.** Those are the three types where we planned to compare SQL with Graph. It does not prove that a graph would never help.
 - **Vector search alone looks like a poor fit for totals, multi-hop and text + links.** It solved 6 of 20, 10 of 40 and 0 of 20. This is a description only: none of the planned comparisons tested it.
 - **Do not use the meaning results to choose anything.** The AI judge that scored them agreed with a person on only 10 of 15 answers.
-- **For long chains in dense networks, Neo4j was much faster than Postgres**: about 14 times, at 100 links per node and 6 hops, against well-written Postgres queries. We ran this separate speed test twice, and the gap was 14.0 times in run 1 and 14.8 times in run 2. For one or two steps, both took a few milliseconds or less.
+- **For long chains in dense networks, Neo4j was faster than Postgres**: 4.4 times at the most, at 100 links per node and 6 hops, against the fastest Postgres query that we tested. Against our recursive Postgres query it was 13.8 times. This comes from a separate speed test, [corrected on 2026-12-31](#correction-2026-12-31). For one or two steps, both took a few milliseconds or less.
 - **The main text + links scores of SQL and Graph are partly caused by our ready-made tools, and may understate both engines.** *Extra analysis, decided after the results (description only):*
   - With the tools available, the AI's own link queries never checked that a link was a director (0 of 39 SQL answers and 0 of 38 Graph answers did). Without the tools, 60 of 60 and 46 of 60 did. Skipping this check brought in wrong companies.
   - The tools also used up calls, so there was often no second try for the text search.
@@ -251,60 +251,77 @@ This also affects the main text + links comparison. The router made the same mis
 
 ## Speed
 
-**This is a separate test, and it says nothing about accuracy.** No AI was involved. We generated networks of different sizes and asked each engine one question: how many nodes can be reached within some number of hops? The times are for one user, with data already in memory (Apple M1, 16 GB, 2026-12-28).
+**This is a separate test, and it says nothing about accuracy.** No AI was involved. We generated networks of different sizes and asked each engine one question: how many nodes can be reached within some number of hops? The times are for one user, with data already in memory (Apple M1, 16 GB, 2026-12-31).
 
-The charts show the median time of the optimised query of each engine. The tables add the slowest time in brackets. DuckDB is a second SQL engine, added for comparison.
+Postgres has two columns, because how its query is written matters:
+
+- **Recursive**: one SQL statement (a recursive CTE). It removes repeated nodes only within each hop, so it follows a node again each time a later hop reaches it.
+- **Traversal**: a function inside Postgres (PL/pgSQL). It keeps one table of visited nodes and follows only the new ones.
+
+DuckDB is a second SQL engine, added for comparison. It uses the recursive query. The charts show median times. The tables add the slowest time in brackets, and the fastest median in each row is bold (two, if they are the same after rounding).
 
 **A sparse network: 10 links per node**
 
 ![Speed with 10 links per node](results/report/speed-10-links.svg)
 
-| Hops | Postgres | DuckDB | Neo4j |
-| --- | --- | --- | --- |
-| 1 | 0.4 ms (0.5 ms) | 2.9 ms (3.1 ms) | 1.8 ms (3.9 ms) |
-| 2 | 0.5 ms (0.5 ms) | 3.0 ms (3.7 ms) | 1.9 ms (2.5 ms) |
-| 3 | 0.8 ms (0.9 ms) | 3.0 ms (3.6 ms) | 2.6 ms (5.5 ms) |
-| 4 | 3.0 ms (3.8 ms) | 3.5 ms (3.7 ms) | 2.9 ms (6.2 ms) |
-| 5 | 17.0 ms (18.8 ms) | 4.9 ms (6.0 ms) | 10.6 ms (14.1 ms) |
-| 6 | 52.7 ms (61.7 ms) | 9.9 ms (10.7 ms) | 15.5 ms (17.7 ms) |
+| Hops | Postgres recursive | Postgres traversal | DuckDB | Neo4j |
+| --- | --- | --- | --- | --- |
+| 1 | **0.4 ms** (0.6 ms) | 0.5 ms (0.5 ms) | 2.8 ms (3.3 ms) | 1.8 ms (2.0 ms) |
+| 2 | **0.5 ms** (0.5 ms) | **0.5 ms** (0.6 ms) | 2.9 ms (3.0 ms) | 1.7 ms (2.1 ms) |
+| 3 | **0.8 ms** (0.8 ms) | 0.9 ms (1.0 ms) | 2.9 ms (3.0 ms) | 2.4 ms (4.8 ms) |
+| 4 | **3.0 ms** (3.6 ms) | 3.3 ms (3.9 ms) | 3.4 ms (3.6 ms) | 3.1 ms (5.9 ms) |
+| 5 | 15.7 ms (19.3 ms) | 16.8 ms (18.8 ms) | **4.7 ms** (5.3 ms) | 6.9 ms (8.6 ms) |
+| 6 | 52.7 ms (58.5 ms) | 43.3 ms (45.9 ms) | **9.9 ms** (10.4 ms) | 13.6 ms (15.7 ms) |
 
 **A dense network: 100 links per node**
 
 ![Speed with 100 links per node](results/report/speed-100-links.svg)
 
-| Hops | Postgres | DuckDB | Neo4j |
-| --- | --- | --- | --- |
-| 1 | 0.4 ms (0.5 ms) | 26.2 ms (27.9 ms) | 1.5 ms (1.6 ms) |
-| 2 | 3.4 ms (3.6 ms) | 26.3 ms (28.8 ms) | 2.5 ms (2.8 ms) |
-| 3 | 106 ms (116 ms) | 46.3 ms (48.8 ms) | 28.6 ms (29.3 ms) |
-| 4 | 407 ms (418 ms) | 87.7 ms (95.1 ms) | 70.8 ms (79.9 ms) |
-| 5 | 739 ms (792 ms) | 138 ms (170 ms) | 70.0 ms (74.5 ms) |
-| 6 | 1,047 ms (1,109 ms) | 156 ms (216 ms) | 70.7 ms (72.0 ms) |
+| Hops | Postgres recursive | Postgres traversal | DuckDB | Neo4j |
+| --- | --- | --- | --- | --- |
+| 1 | **0.4 ms** (0.6 ms) | 0.5 ms (0.6 ms) | 23.3 ms (26.7 ms) | 1.5 ms (1.8 ms) |
+| 2 | 3.5 ms (3.6 ms) | 4.0 ms (4.6 ms) | 26.9 ms (28.1 ms) | **2.5 ms** (2.7 ms) |
+| 3 | 104 ms (116 ms) | 105 ms (108 ms) | 45.2 ms (61.6 ms) | **27.1 ms** (29.9 ms) |
+| 4 | 380 ms (397 ms) | 270 ms (279 ms) | 89.0 ms (94.2 ms) | **68.0 ms** (69.6 ms) |
+| 5 | 662 ms (690 ms) | 262 ms (271 ms) | 108 ms (137 ms) | **66.9 ms** (69.9 ms) |
+| 6 | 946 ms (973 ms) | 302 ms (379 ms) | 171 ms (174 ms) | **68.7 ms** (77.0 ms) |
 
 What we saw:
 
 - **Neo4j gets ahead of Postgres as the search goes deeper, and sooner in denser networks.** The table below shows from where.
-- **The largest lead of Neo4j over Postgres was about 14 times**, at 100 links per node and 6 hops, against well-written Postgres queries: 14.0 times in run 1 (947 ms vs 67.6 ms) and 14.8 times in run 2 (1,047 ms vs 70.7 ms).
-- **Postgres was fastest at 1 hop in every network.** Its largest lead over Neo4j was 6.7 times, at 1 hop (0.3 ms vs 2.1 ms). Few users would notice.
-- **"Graph against SQL" is too simple.** DuckDB is also SQL. It beat Neo4j at 5 and 6 hops in the sparse network above. In a sparse network ten times larger, Neo4j was faster at 5 hops (10.6 ms vs 28.9 ms), with almost no gap at 6 (49.5 ms vs 49.7 ms). In the dense network, Neo4j was 2.2 times faster than DuckDB at 6 hops.
-- **How the SQL is written matters.** On dense networks, some simple SQL queries stopped at our own limit of 3 GB of temporary disk space: Postgres with 25 links at 6 hops; Postgres with 50 links at 5 hops; DuckDB with 50 links at 6 hops; Postgres with 100 links at 4 hops; DuckDB with 100 links at 5 hops. Every optimised query finished, and so did every Neo4j query.
+- **The largest lead of Neo4j over the fastest Postgres style was 4.4 times** (302 ms vs 68.7 ms, traversal), at 100 links per node and 6 hops. Over the recursive query it was 13.8 times there (946 ms vs 68.7 ms).
+- **The traversal helps deep searches in dense networks.** For short searches it is about as fast as the recursive query or a little slower. So it made the largest gap smaller, but it did not change the hop count from which Neo4j is ahead in any network.
+- **Postgres was fastest at 1 hop in every network.** Its largest lead over Neo4j was 5.3 times, at 1 hop (0.3 ms vs 1.7 ms). Few users would notice.
+- **"Graph against SQL" is too simple.** DuckDB is also SQL. It beat Neo4j at 5 and 6 hops in the sparse network above. In a sparse network ten times larger, Neo4j was faster at 5 hops (10.3 ms vs 30.7 ms), with almost no gap at 6 (46.7 ms vs 45.3 ms). In the dense network, Neo4j was 2.5 times faster than DuckDB at 6 hops.
+- **How the SQL is written matters.** On dense networks, some simple SQL queries stopped at our own limit of 3 GB of temporary disk space: Postgres with 25 links at 6 hops; Postgres with 50 links at 5 hops; DuckDB with 50 links at 6 hops; Postgres with 100 links at 4 hops; DuckDB with 100 links at 5 hops. Every recursive query that removes repeated nodes finished, and so did every traversal and every Neo4j query.
 
-| Generated network | Neo4j is faster from | Postgres vs Neo4j there |
-| --- | --- | --- |
-| 20,000 nodes, 5 links each | 6 hops | 5.0 ms vs 3.2 ms |
-| 20,000 nodes, 10 links each | 4 hops | 3.0 ms vs 2.9 ms |
-| 20,000 nodes, 25 links each | 3 hops | 11.0 ms vs 3.6 ms |
-| 20,000 nodes, 50 links each | 3 hops | 23.4 ms vs 8.6 ms |
-| 20,000 nodes, 100 links each | 2 hops | 3.4 ms vs 2.5 ms |
-| 200,000 nodes, 10 links each | 4 hops | 4.1 ms vs 3.2 ms |
+**Where Neo4j gets ahead.** "Fastest" is the faster of the two Postgres styles at each hop count. "From" means there and at every deeper hop count.
+
+| Generated network | Neo4j is ahead of the fastest Postgres style from | Postgres style used there | Postgres vs Neo4j there | Neo4j is ahead of the recursive query from | Recursive vs Neo4j there |
+| --- | --- | --- | --- | --- | --- |
+| 20,000 nodes, 5 links each | 6 hops | recursive | 5.0 ms vs 3.8 ms | 6 hops | 5.0 ms vs 3.8 ms |
+| 20,000 nodes, 10 links each | 5 hops | recursive | 15.7 ms vs 6.9 ms | 5 hops | 15.7 ms vs 6.9 ms |
+| 20,000 nodes, 25 links each | 3 hops | recursive | 4.8 ms vs 3.2 ms | 3 hops | 4.8 ms vs 3.2 ms |
+| 20,000 nodes, 50 links each | 3 hops | recursive | 21.8 ms vs 8.4 ms | 3 hops | 21.8 ms vs 8.4 ms |
+| 20,000 nodes, 100 links each | 2 hops | recursive | 3.5 ms vs 2.5 ms | 2 hops | 3.5 ms vs 2.5 ms |
+| 200,000 nodes, 10 links each | 4 hops | recursive | 4.1 ms vs 3.6 ms | 4 hops | 4.1 ms vs 3.6 ms |
 
 Where two times are within about 1 ms, the gap is too small to matter.
 
-**Against an earlier test** with another graph engine: it found that Postgres wins through 4 hops at 10 links per node. We saw this through 3 hops, and at 4 hops almost no gap (3.0 ms vs 2.9 ms). At 100 links per node it found the graph 13 times faster at 3 hops and 56 times at 5. We saw the same direction but smaller gaps: 3.7 and 10.6 times.
+**Against an earlier test** with another graph engine: it found that Postgres wins through 4 hops at 10 links per node. We saw the same, but with almost no gap at 4 hops (3.0 ms vs 3.1 ms). At 100 links per node it found the graph 13 times faster at 3 hops and 56 times at 5. We saw the same direction but smaller gaps: 3.8 and 3.9 times against the fastest Postgres style, and 3.8 and 9.9 against the recursive query.
 
-**These numbers come from run 2**, in which Postgres had more memory. Run 1 used the default Postgres memory and serves only as a check. More memory did not make optimised Postgres faster: the median change was +2%, and 32 of 36 times moved by 15% or less. The runs also differed in other ways: run 1 was on battery and used the benchmark's own Postgres server, run 2 was on mains power and used a separate one.
+**These numbers come from run 3.** It timed all engines in one session, on the same networks and with the same settings as run 2, and added the traversal. Runs 1 and 2 are kept as they were. In them, Neo4j's largest lead over the recursive query was 14.0 and 14.8 times.
 
-**One result has no explanation:** optimised Postgres at 25 links and 3 hops took 4.9 ms in run 1 and 11.0 ms in run 2.
+Run 1 used the default Postgres memory, run 2 more. More memory did not make the recursive query faster: the median change was +2%, and 32 of 36 times moved by 15% or less. The runs also differed in other ways: run 1 was on battery and used the benchmark's own Postgres server, run 2 was on mains power and used a separate one.
+
+**One result has no explanation:** the recursive query at 25 links and 3 hops took 4.9 ms in run 1 and 11.0 ms in run 2. In run 3 it took 4.8 ms.
+
+### Correction, 2026-12-31
+
+- **What was wrong.** This report said that Neo4j was about 14 times faster than "well-written Postgres queries". That query was the recursive one, and it does needless work: it follows nodes again that it has already reached.
+- **What changed.** Run 3 adds the traversal, which follows each node once. The largest gap is now 4.4 times. The gap against the recursive query is still shown next to it.
+- **What did not change.** The results of runs 1 and 2, and every accuracy score. No AI was involved in this test.
+- **Credit.** Mohammad Sayem Uddin pointed out the problem in a comment on LinkedIn. Thank you.
 
 ## Limits
 
@@ -417,16 +434,18 @@ Of all query results. Description only.
 | text + links | 5 | 58 | 9 | 2 |
 | no-answer | 0 | 0 | 0 | 0 |
 
-### Speed: all networks and both query styles
+### Speed: all networks and all query styles
 
-![The full speed chart](results/speed/sweep.svg)
+![The full speed chart](results/speed/run-3-postgres-traversal/sweep.svg)
+
+In this chart, "postgres optimised" is the recursive query. "Simple" is a query that follows every route.
 
 The settings of each engine:
 
-| Engine | Version | Memory and other limits (run 2) |
+| Engine | Version | Memory and other limits (runs 2 and 3) |
 | --- | --- | --- |
 | Postgres | 17.12 | `shared_buffers` 1GB, `work_mem` 256MB, `hash_mem_multiplier` 2, `temp_file_limit` 3GB, `max_parallel_workers_per_gather` 2 |
 | DuckDB | 2.0.1 | `memory_limit` 1.8 GiB, `max_temp_directory_size` 2.7 GiB, `threads` 2 |
 | Neo4j | 2026.11.0 | `server.memory.heap.max_size` 1.00GiB, `server.memory.pagecache.size` 512.00MiB |
 
-More details: [results/speed-summary.md](results/speed-summary.md).
+More details: [results/speed-summary.md](results/speed-summary.md) and the [Postgres query plans](results/speed/run-3-postgres-traversal/query-plans.md).
