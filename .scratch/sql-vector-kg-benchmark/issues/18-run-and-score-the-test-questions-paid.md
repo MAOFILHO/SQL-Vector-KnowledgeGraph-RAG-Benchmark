@@ -39,3 +39,4 @@
   - Format errors: 6 sql multi-hop answers have the right path, but with names beside the IDs. They are the only reason that `test-multi-hop-12` and `-30` are not solved.
   - `test-no-answer-20`: sql, kg and router all answered 2022 in all 3 runs. These are all 9 wrong no-answer answers.
 - 2026-12-30 (from ticket 21): the last two boxes are closed on the owner's word. The owner approved the cost before the run, and `make estimate` had shown that it fitted in the money left. The owner also said that no AI helped with any of the 15 scores of the second judge check.
+- 2026-12-31: the owner corrected the record about the 15 scores of the second judge check. The owner gave all 15 scores, but showed one of the answers to an AI assistant, which repeated the scoring rule and gave no score. This replaces "no AI helped" in the comment of 2026-12-30.

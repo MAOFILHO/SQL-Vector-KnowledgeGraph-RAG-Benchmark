@@ -476,6 +476,11 @@ def _without_tools(loaded: Loaded) -> dict[str, str]:
     for arm in (*EXTRA_ARMS, "router"):
         filtered, own = use.own_link_queries(arm)
         values[f"{arm.replace('-no-templates', '_alone')}_filtered"] = f"{filtered} of {own}"
+        if arm in ("sql", "kg"):
+            alone = f"{arm}-no-templates"
+            values[f"solved_{arm}_alone_text_links"] = f"{use.solved(alone)} of {asked}"
+            check(f"with the tools, {arm} never checked for directors", filtered == 0)
+            check(f"{arm} solved more without the tools", use.solved(alone) > use.solved(arm))
     for arm in ("sql", "kg"):
         both_right, both = use.used_both_tools(arm)
         values |= {
@@ -588,12 +593,21 @@ def _speed() -> dict[str, str]:
         for one, two in zip(before, now, strict=True)
         for old, new in zip(medians(one, "postgres"), medians(two, "postgres"), strict=True)
     ]
-    gaps = [
-        (p / n, network_name(result), hops, p, n)
-        for result in now
-        for hops, p, n in zip(HOPS, medians(result, "postgres"), medians(result, "neo4j"), strict=True)
-    ]
-    largest, smallest = max(gaps), min(gaps)
+    def gaps(run: list[dict[str, Any]]) -> list[tuple[float, str, int, float, float]]:
+        return [
+            (p / n, network_name(result), hops, p, n)
+            for result in run
+            for hops, p, n in zip(
+                HOPS, medians(result, "postgres"), medians(result, "neo4j"), strict=True
+            )
+        ]
+
+    smallest = min(gaps(now))
+    largest = [max(gaps(run)) for run in (before, now)]
+    check("in both runs, Neo4j's largest lead is at 100 links and 6 hops", all(
+        gap[1:3] == (network_name(dense), 6) for gap in largest
+    ))
+    check("both leads are about the same", abs(largest[0][0] - largest[1][0]) < 1)
     failed = [
         f"{'Postgres' if c['engine'] == 'postgres' else 'DuckDB'} with "
         f"{r['network']['links_per_node']} links at {c['hops']} hops"
@@ -631,8 +645,12 @@ def _speed() -> dict[str, str]:
         "crossings_table": table(
             ["Generated network", "Neo4j is faster from", "Postgres vs Neo4j there"], crossings
         ),
-        "largest_gap": f"{largest[0]:.1f}",
-        "largest_gap_where": f"{largest[2]} hops ({_ms(largest[3])} vs {_ms(largest[4])}) on {largest[1]}",
+        "gap_about": f"{min(gap[0] for gap in largest):.0f}",
+        **{f"gap_run_{run}": f"{gap[0]:.1f}" for run, gap in enumerate(largest, start=1)},
+        **{
+            f"gap_run_{run}_times": f"{_ms(gap[3])} vs {_ms(gap[4])}"
+            for run, gap in enumerate(largest, start=1)
+        },
         "postgres_gap": f"{1 / smallest[0]:.1f}",
         "postgres_gap_where": f"{smallest[2]} hop ({_ms(smallest[3])} vs {_ms(smallest[4])})",
         "dense_postgres_3": ahead(dense, "postgres", 3),

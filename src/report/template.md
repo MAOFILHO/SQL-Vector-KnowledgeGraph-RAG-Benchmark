@@ -4,7 +4,7 @@
 
 ## Summary
 
-**No engine was shown to be better than another for any of the six question types.** We asked {{questions}} questions about one set of US company filings. The same AI model answered them with four different setups:
+**In the six comparisons planned in advance, no clear difference was found between the two engines compared.** We asked {{questions}} questions about one set of US company filings. The same AI model answered them with four different setups:
 
 - **SQL**: tables and word search, in Postgres.
 - **Vector**: search by meaning, in Postgres with pgvector.
@@ -21,11 +21,14 @@ We fixed one comparison per question type before the test. Only these six can na
 
 ### What this means for a decision
 
-- **If you already use Postgres, this test gives no accuracy reason to add a graph database** for questions like these. It does not prove that a graph would never help.
+- **If you already use Postgres, this test gives no accuracy reason to add a graph database for lookup, totals or multi-hop questions like these.** Those are the three types where we planned to compare SQL with Graph. It does not prove that a graph would never help.
 - **Vector search alone looks like a poor fit for totals, multi-hop and text + links.** It solved {{solved_vector_totals}}, {{solved_vector_multi_hop}} and {{solved_vector_text_links}}. This is a description only: none of the planned comparisons tested it.
 - **Do not use the meaning results to choose anything.** The AI judge that scored them agreed with a person on only {{second_agreed}} of {{second_size}} answers.
-- **For long chains in dense networks, Neo4j was much faster than Postgres**: up to {{largest_gap}} times, in a separate speed test. For one or two steps, both took a few milliseconds or less.
-- **How the AI uses the tools matters.** On text + links questions, SQL and Graph solved more without our ready-made tools than with them. The saved answers show two reasons. This is extra analysis, decided after the results, and a description only.
+- **For long chains in dense networks, Neo4j was much faster than Postgres**: about {{gap_about}} times, at 100 links per node and 6 hops, against well-written Postgres queries. We ran this separate speed test twice, and the gap was {{gap_run_1}} times in run 1 and {{gap_run_2}} times in run 2. For one or two steps, both took a few milliseconds or less.
+- **The main text + links scores of SQL and Graph are partly caused by our ready-made tools, and may understate both engines.** *Extra analysis, decided after the results (description only):*
+  - With the tools available, the AI's own link queries never checked that a link was a director ({{sql_filtered}} SQL answers and {{kg_filtered}} Graph answers did). Without the tools, {{sql_alone_filtered}} and {{kg_alone_filtered}} did. Skipping this check brought in wrong companies.
+  - The tools also used up calls, so there was often no second try for the text search.
+  - Without the tools, SQL solved {{solved_sql_alone_text_links}} instead of {{solved_sql_text_links}}, and Graph {{solved_kg_alone_text_links}} instead of {{solved_kg_text_links}}.
 
 The main limits: one AI model, one dataset from early 2022, and 20 or 40 questions per type, so only large differences could show.
 
@@ -56,7 +59,7 @@ We wrote down the expected winners before the test. **None of them was confirmed
 - **Lookup:** we expected SQL or Graph to win. Vector also solved {{solved_vector_lookup}} (description only).
 - **Totals:** SQL was expected to win alone. Graph and Router solved as many.
 - **Multi-hop:** the graph was expected to win. It solved {{solved_kg_multi_hop}} and SQL {{solved_sql_multi_hop}}, which is no clear difference. The {{sql_multi_hop_missed}} questions that SQL missed had the right path in the wrong format.
-- **Meaning:** vector search was expected to win. The scores show no clear difference, and they are not reliable.
+- **Meaning:** vector search was expected to win. The planned comparison of Vector and SQL shows no clear difference, and these scores are not reliable.
 - **Text + links:** the router was expected to win. It solved {{solved_router_text_links}} and Graph {{solved_kg_text_links}}, which is no clear difference. SQL alone solved {{solved_sql_text_links}} (description only).
 
 ### Each setup in one table
@@ -100,7 +103,7 @@ One board hop goes from a company to another company that shares a director with
 
 **First check, before the test.** The judge agreed with {{first_agreed}} of {{first_size}} *AI-suggested scores, confirmed by the owner*. It accepted {{first_wrong_accepted}} wrong answers and rejected {{first_right_rejected}} right ones. Another AI suggested all {{first_size}} scores, so this is weaker evidence than scores that a person made alone. The {{first_size}} were {{first_real}} real answers and {{first_written}} made-up ones. The {{first_judged_only}} other real answers of that round were scored by the judge only.
 
-**Second check, after the test.** The project owner scored {{second_size}} test answers alone. We asked afterwards whether an AI had helped with any of these scores, and the owner's answer was: **no AI help**.
+**Second check, after the test.** The owner gave all {{second_size}} scores. He showed one of the answers to an AI assistant, which repeated the scoring rule and gave no score.
 
 - The judge agreed on **{{second_agreed}} of {{second_size}}**. We had fixed the limit before the test: with fewer than {{second_least}}, the meaning scores are not reliable.
 - In {{second_right_rejected}} of the {{second_differ}} disagreements, the judge rejected an answer that the owner accepted. In {{second_wrong_accepted}}, it accepted one that the owner rejected.
@@ -183,7 +186,7 @@ The charts show the median time of the optimised query of each engine. The table
 What we saw:
 
 - **Neo4j gets ahead of Postgres as the search goes deeper, and sooner in denser networks.** The table below shows from where.
-- **The largest lead of Neo4j over Postgres was {{largest_gap}} times**, at {{largest_gap_where}}.
+- **The largest lead of Neo4j over Postgres was about {{gap_about}} times**, at 100 links per node and 6 hops, against well-written Postgres queries: {{gap_run_1}} times in run 1 ({{gap_run_1_times}}) and {{gap_run_2}} times in run 2 ({{gap_run_2_times}}).
 - **Postgres was fastest at 1 hop in every network.** Its largest lead over Neo4j was {{postgres_gap}} times, at {{postgres_gap_where}}. Few users would notice.
 - **"Graph against SQL" is too simple.** DuckDB is also SQL. It beat Neo4j at 5 and 6 hops in the sparse network above. In a sparse network ten times larger, Neo4j was faster at 5 hops ({{big_5}}), with almost no gap at 6 ({{big_6}}). In the dense network, Neo4j was {{dense_duckdb_6}} times faster than DuckDB at 6 hops.
 - **How the SQL is written matters.** On dense networks, some simple SQL queries stopped at our own limit of {{disk_limit}} of temporary disk space: {{did_not_finish}}. Every optimised query finished, and so did every Neo4j query.
