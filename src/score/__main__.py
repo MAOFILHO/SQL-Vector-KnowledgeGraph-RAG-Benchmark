@@ -14,6 +14,7 @@ from src.gold.network import Network
 from src.gold.records import Records
 from src.held_out import REAL, REHEARSAL, Files, HeldOut, NotReady, read_questions
 from src.load.chunks import Splitter
+from src.load.dataset import DatasetError, ensure_dataset
 from src.load.normalise import Facts, normalise
 from src.score.correct import Scorer
 from src.score.judge import Item, Verdicts, evidence_texts, items_to_judge
@@ -55,8 +56,12 @@ def score(config: Config, files: Files, held: HeldOut, facts: Facts) -> None:
 
 
 def load_facts(config: Config) -> Facts:
-    dataset = config.dataset
-    return normalise(dataset.staging_path, Splitter(dataset.model_path).split)
+    """In a fresh copy of the repo, this downloads the dataset first."""
+    try:
+        staging = ensure_dataset(config.dataset)
+    except DatasetError as error:
+        raise NotReady(str(error)) from error
+    return normalise(staging, Splitter(config.dataset.model_path).split)
 
 
 if __name__ == "__main__":

@@ -37,7 +37,7 @@ judge-check: ## Compare the pretend judge with the scores that you wrote in the 
 rehearsal: up ## Run the whole test run with a pretend LLM and judge, and score it. Costs nothing. Everything goes in rehearsal/
 	uv run python -m src.rehearsal
 
-score: ## Show the results of the test run, from the saved answers. No LLM. src/test_run.py has the paid test run
+score: ## Show the results of the test run, from the saved answers. No LLM. Downloads the dataset if needed. src/test_run.py has the paid test run
 	uv run python -m src.score
 
 score-rehearsal: ## Show the results of the last rehearsal again
