@@ -12,6 +12,7 @@ from src.held_out import HeldOut, NotReady
 from src.load.normalise import Facts
 from src.score.correct import Scorer
 from src.score.judge import Verdict
+from src.score import results
 from src.score.results import (
     ARMS,
     COMPARISONS,
@@ -215,6 +216,27 @@ def test_low_agreement_gives_a_warning(scorer: Scorer, capsys: pytest.CaptureFix
         out = capsys.readouterr().out
         assert f"agrees with the owner on {agreed} of 15" in out
         assert ("The meaning scores are not reliable" in out) == warned
+        rows = [line for line in out.splitlines() if line.startswith(("meaning  ", "  correct with"))]
+        # score, proof, comparison and wrong answers. The cuts, time, tokens and cost need no judge
+        assert sum(row.endswith("not reliable") for row in rows) == (4 if warned else 0)
+        assert ("holds not reliable scores" in out) == warned
+
+
+def test_a_bare_id_changes_only_the_extra_analysis(
+    scorer: Scorer, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given = [attempt("m1", "sql", run, "103872") for run in (1, 2, 3)]
+    given += [attempt("m1", "kg", run, "99") for run in (1, 2, 3)]
+    title = "EXTRA ANALYSIS"
+    before = shown(scorer, capsys, made_run(*given))
+    monkeypatch.setattr(results, "COMPANY_ASKED", {"m1": "103872"})
+    after = shown(scorer, capsys, made_run(*given))
+    rows = after.pop(title)
+    assert "m1 3 0 3 0" in rows
+    assert "main score" + " 0 of 1 (0-0%)" * 4 in rows
+    assert "if the ID counted 1 of 1 (100-100%)" + " 0 of 1 (0-0%)" * 3 in rows
+    before.pop(title)
+    assert after == before
 
 
 def test_the_extra_test_stands_beside_the_main_results_and_changes_nothing(

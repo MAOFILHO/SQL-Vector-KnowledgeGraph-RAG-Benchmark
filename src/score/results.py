@@ -5,7 +5,7 @@ Until the owner has finished the second check, the meaning questions are left ou
 
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from statistics import mean, median
 
@@ -39,6 +39,10 @@ COMPARISONS = {  # fixed in SPEC section 6
 }
 NO_DIFFERENCE = "no clear difference"
 HIDDEN = "hidden"
+NOT_RELIABLE = "not reliable"
+# Questions whose right answer is a company, and its CIK. The shared prompt asks for an ID without a
+# name, and the judge does not know the IDs. Written after the results, for `_bare_ids` only.
+COMPANY_ASKED = {"test-meaning-14": "103872"}  # Volt Information Sciences
 LABEL, COLUMN = 26, 21  # characters
 
 
@@ -166,21 +170,25 @@ def show_results(
     if isinstance(meaning, str):
         print(f"\nMEANING RESULTS ARE HIDDEN: {meaning}")
         print("Every number below leaves the meaning questions out.")
-    _scores(marked, types, judged is not None)
-    _comparisons(marked, types)
+    reliable = judged is None or judged.check.reliable
+    _scores(marked, types, judged is not None, reliable)
+    _comparisons(marked, types, reliable)
     if judged:
         print()
         show_agreement(judged.check)
-    _what_happened(marked, runs)
+    _what_happened(marked, runs, reliable)
+    _wrong_by_type(marked, types, reliable)
     _by_depth(marked, held)
     _companies(marked)
     _cuts(marked, types)
     _time_and_cost(marked, types)
     _effort(build_effort)
     _extra(held, runs, main, extra, scorer)
+    if judged:
+        _bare_ids(questions, main, scorer, judged)
 
 
-def _scores(marked: Marked, types: Sequence[str], judged: bool) -> None:
+def _scores(marked: Marked, types: Sequence[str], judged: bool, reliable: bool) -> None:
     print(f"\nQUESTIONS SOLVED: correct in at least {RUNS_TO_SOLVE} runs, with a 95% interval\n")
     _row("", ARMS)
     for type_ in TYPES:
@@ -188,20 +196,25 @@ def _scores(marked: Marked, types: Sequence[str], judged: bool) -> None:
             _row(type_, [HIDDEN] * len(ARMS))
             continue
         asked = len(marked.asked(type_))
-        _row(type_, [_score(len(marked.solved(arm, type_)), asked) for arm in ARMS])
+        mark = _mark(type_, reliable)
+        _row(type_, [_score(len(marked.solved(arm, type_)), asked) for arm in ARMS], mark)
         if type_ == MEANING:
             proven = [len(marked.solved(arm, type_, with_proof=True)) for arm in ARMS]
-            _row("  correct with proof", [_score(count, asked) for count in proven])
+            _row("  correct with proof", [_score(count, asked) for count in proven], mark)
     if judged:
         cells = []
         for arm in ARMS:
             parts = [(len(marked.solved(arm, t)), len(marked.asked(t))) for t in types]
             low, high = interval(parts)
             cells.append(f"{mean(k / n for k, n in parts):.0%} ({low * 100:.0f}-{high:.0%})")
-        _row("Average of the types", cells)
+        _row("Average of the types", cells, "" if reliable else f"holds {NOT_RELIABLE} scores")
     else:
         _row("Average of the types", [HIDDEN] * len(ARMS))
     print("An interval such as 100-100% only means that no question differed, not that it is certain.")
+
+
+def _mark(type_: str, reliable: bool) -> str:
+    return NOT_RELIABLE if type_ == MEANING and not reliable else ""
 
 
 def _score(solved: int, asked: int) -> str:
@@ -209,7 +222,7 @@ def _score(solved: int, asked: int) -> str:
     return f"{solved} of {asked} ({low * 100:.0f}-{high:.0%})"
 
 
-def _comparisons(marked: Marked, types: Sequence[str]) -> None:
+def _comparisons(marked: Marked, types: Sequence[str], reliable: bool) -> None:
     print("\nTHE SIX PLANNED COMPARISONS: exact McNemar test with the Holm correction\n")
     found = [compare(marked, type_) for type_ in types]
     complete = len(found) == len(COMPARISONS)
@@ -223,12 +236,13 @@ def _comparisons(marked: Marked, types: Sequence[str]) -> None:
             print(f"{start}{HIDDEN}")
             continue
         c, result = by_type[type_]
+        note = f", {mark}" if (mark := _mark(type_, reliable)) else ""
         split = f"{first} {c.only_first}, {second} {c.only_second}"
-        print(f"{start}{split:<30}{f'{c.p:.4f}':<10}{result}")
+        print(f"{start}{split:<30}{f'{c.p:.4f}':<10}{result}{note}")
     print("Everything outside this table is a description only: no test, and no winner.")
 
 
-def _what_happened(marked: Marked, runs: int) -> None:
+def _what_happened(marked: Marked, runs: int, reliable: bool) -> None:
     print(f"\nWHAT HAPPENED TO EACH ANSWER: all {len(marked.questions) * runs} of each arm\n")
     _row("", ARMS)
     counts = [marked.outcomes(arm) for arm in ARMS]
@@ -237,6 +251,17 @@ def _what_happened(marked: Marked, runs: int) -> None:
             _row(outcome, [str(count[outcome]) for count in counts])
         if outcome == Outcome.WRONG:
             _row("  format error only", [str(marked.format_errors(arm)) for arm in ARMS])
+
+    if not reliable:
+        print(f"The meaning answers in these numbers are {NOT_RELIABLE}.")
+
+
+def _wrong_by_type(marked: Marked, types: Sequence[str], reliable: bool) -> None:
+    print("\nWRONG BUT CONFIDENT ANSWERS, BY QUESTION TYPE: a description only\n")
+    _row("", ARMS)
+    for type_ in types:
+        counts = [marked.outcomes(arm, type_)[Outcome.WRONG] for arm in ARMS]
+        _row(type_, [str(count) for count in counts], _mark(type_, reliable))
 
 
 def _by_depth(marked: Marked, held: HeldOut) -> None:
@@ -326,5 +351,38 @@ def _extra(
         _row("  results cut", [_cut(marked.of(arm, type_)) for arm in EXTRA_ARMS])
 
 
-def _row(label: str, cells: Sequence[str]) -> None:
+def _bare_ids(
+    questions: Sequence[Question], main: Sequence[Attempt], scorer: Scorer, judged: Judged
+) -> None:
+    """What the meaning scores would be if the right CIK counted as the name of the company."""
+    print("\nEXTRA ANALYSIS, DECIDED AFTER THE RESULTS: meaning answers that are only a number\n")
+    asked = [q for q in questions if q.type == MEANING]
+    names = {q.question_id for q in asked}
+    bare = [a for a in main if a.question_id in names and _is_bare_id(a)]
+    _row("answers", ARMS)
+    for question_id in sorted({a.question_id for a in bare}):
+        counts = Counter(a.arm for a in bare if a.question_id == question_id)
+        _row(f"  {question_id}", [str(counts[arm]) for arm in ARMS])
+    _row("  all", [str(sum(a.arm == arm for a in bare)) for arm in ARMS])
+    accepted = dict(judged.verdicts)
+    for a in bare:
+        if a.answer.answer[0].strip().lstrip("0") == COMPANY_ASKED.get(a.question_id):
+            key = (a.question_id, a.arm, a.run)
+            accepted[key] = replace(accepted[key], correct=True)
+    _row("questions solved", ARMS)
+    mark = _mark(MEANING, judged.check.reliable)
+    for label, verdicts in (("  main score", judged.verdicts), ("  if the ID counted", accepted)):
+        marked = Marked(asked, main, scorer, verdicts)
+        solved = [len(marked.solved(arm, MEANING)) for arm in ARMS]
+        _row(label, [_score(count, len(asked)) for count in solved], mark)
+    print("The main score stays as it is. This is a description only: no test, and no winner.")
+
+
+def _is_bare_id(attempt: Attempt) -> bool:
+    given = attempt.answer.answer
+    return not attempt.answer.abstained and len(given) == 1 and given[0].strip().isdecimal()
+
+
+def _row(label: str, cells: Sequence[str], mark: str = "") -> None:
+    cells = [*cells, mark]
     print(f"{label:<{LABEL}}{''.join(f'{cell:<{COLUMN}}' for cell in cells)}".rstrip())
